@@ -64,7 +64,12 @@
     "41": "NOTE 41 [SCRATCHED] One is a copy. The other is a copy of someone who left. I cannot tell which.",
     "44": "NOTE 44 [SCRATCHED] I'm not the first subject here. The voices say they stayed. They sound relieved.",
     "46": "NOTE 46 [FORM] DESIGNATION 05: NO SUBJECT ON FILE. Do not let it stand where you stood.",
-    "49": "NOTE 49 [STICKY] My badge says the same number as the one who died here. They call that continuity."
+    "49": "NOTE 49 [STICKY] My badge says the same number as the one who died here. They call that continuity.",
+    "12": "NOTE 12 [SCRATCHED] It only moves when you stop facing it. The clicking is above you.",
+    "16": "NOTE 16 [FORM] Do not wait beside a marked cabinet. If the seam opens, leave.",
+    "32": "NOTE 32 [SCRATCHED] The hall returned me to the same place. I had to walk back before it let me pass.",
+    "40": "NOTE 40 [STICKY] Keep your eyes on the ceiling shape. It cannot cross a held gaze.",
+    "45": "NOTE 45 [FORM] THE EXIT REPEATS. TURN BACK ONCE. The number on the door is correct. The room is not."
   },
   "secrets": {
     "3": {
@@ -149,5 +154,10 @@
       "name": "The Negative Frame",
       "text": "RELIC 03 // THE NEGATIVE FRAME. In the photograph, the wall behind the Warden is a door. A second figure is waiting on the other side."
     }
-  }
+  },
+  "loop_hallways": [
+    14,
+    32,
+    45
+  ]
 }

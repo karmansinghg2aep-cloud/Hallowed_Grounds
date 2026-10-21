@@ -82,6 +82,8 @@ except ImportError:
 # ==================================================================
 WIDTH, HEIGHT = 800, 500
 FPS = 60
+FULLSCREEN = False
+_F11_HELD = False
 BEAM_SAFE_LANE = 128  # The Signal cannot reach the two marked wall-side shelters.
 
 # Player feel. Change these to change how the game plays!
@@ -111,18 +113,22 @@ HIDE_FOUND_FRAMES = 150    # a Designation close to the gap this long finds you
 BATTERY_MAX = 100.0
 BATTERY_DRAIN = 0.015      # lost per frame in a dark room (about 110 seconds of light)
 BATTERY_PICKUP = 35.0
-LIGHT_R_MAX, LIGHT_R_MIN = 170, 70     # flashlight radius: full battery -> empty battery
+LIGHT_R_MAX, LIGHT_R_MIN = 260, 110    # flashlight reach: full battery -> empty battery
+STATUE_STARE_FRAMES = 180              # keep the beam on a statue for three seconds
 HUSH_SPEED = 2.0           # how fast the Hush roams the room
 HUSH_RANGE = 230           # how close (pixels, sideways) it has to be to swallow the sound
 HUSH_FADE_FRAMES = 120     # the sound fades away over 2 seconds. That fade is the warning.
 
-BUILD = "build 8: fair boss patterns"              # shown in the window title so you can tell which file is running
+BUILD = "build 10: the Unmoored"                    # shown in the window title so you can tell which file is running
 
 # Visual switches. True = shown, False = hidden.
 PLAYER_PUFFS = False        # the round dust puffs when you jump, land and walk (they come from visuals.py)
 SHOW_NOISE_RINGS = False    # the thin grey rings that show how far your footsteps carry (True = show them)
 
-DESIGNATIONS = ("patroller", "flyer", "chaser", "shooter")   # creatures that can find you in a gap
+DESIGNATIONS = ("patroller", "flyer", "chaser", "shooter", "lurker", "crawler")
+STATUE_ROOMS = {13: 690, 17: 700, 25: 330, 32: 545}            # four dark rooms; values are floor spawn x positions
+THROW_KEY = pygame.K_f
+THROW_LIMIT = 3
 
 KEY_SIZE = 30
 TAPE_W, TAPE_H = 26, 20
@@ -238,7 +244,8 @@ DEFAULT_SETTINGS = {"volume": 70, "chapter_intros": True, "difficulty": "normal"
                     "unlocked_titles": [], "active_title": ""}
 TITLE_REWARDS = {
     "FIRST FOOTAGE": "Escape the first room. Sprint uses less stamina.",
-    "ARCHIVIST": "Collect three story files. Unseal the unlisted rooms; relics glow nearby.",
+    "ARCHIVIST": "Collect three story files. Open unlisted wall panels; relics glow nearby.",
+    "WALL READER": "Find five hidden wall panels. Secret panels glow while this title is equipped.",
     "THE HOUSE KNOWS": "Escape the Auditor's room. Gain one extra heart.",
     "STILL HERE": "Finish the first tape. Stamina recovers faster.",
     "BELOW THE RECORD": "Reach the final tape. Flashlight drains more slowly.",
@@ -280,6 +287,11 @@ def max_lives():
 
 def title_active(title):
     return settings.get("active_title") == title
+
+
+def secret_panel_locked(secret):
+    """Unlisted wall panels stay closed unless ARCHIVIST is equipped."""
+    return bool(secret.get("unlisted")) and not title_active("ARCHIVIST")
 
 
 # ==================================================================
@@ -496,7 +508,15 @@ def wrap_text(text, font, max_width):
 
 
 def present(screen, tape_no):
-    """Puts the finished picture on screen, with the tape effect on top."""
+    """Puts the finished picture on screen; F11 toggles a display-filling fullscreen mode."""
+    global FULLSCREEN, _F11_HELD
+    keys = pygame.key.get_pressed()
+    f11_down = keys[pygame.K_F11]
+    if f11_down and not _F11_HELD:
+        FULLSCREEN = not FULLSCREEN
+        flags = pygame.SCALED | (pygame.FULLSCREEN if FULLSCREEN else pygame.RESIZABLE)
+        pygame.display.set_mode((WIDTH, HEIGHT), flags)
+    _F11_HELD = f11_down
     analog.draw(screen, tape_no)
     pygame.display.flip()
 
@@ -587,6 +607,11 @@ def build_monsters(room, difficulty, index=None, strip=False):
             cfg["phase2_speed"] = cfg.get("phase2_speed", 4.5) * p["projectile"]
             cfg["phase3_speed"] = min(cfg.get("phase3_speed", 3.2) * p["monster_speed"], MOVE_SPEED * 0.7)
         monsters.append(Monster(cfg))
+
+    room_no = index + 1 if index is not None else None
+    if room_no in STATUE_ROOMS:
+        monsters.append(Monster({"kind": "statue", "x": STATUE_ROOMS[room_no], "y": 426,
+                                 "size": 34, "speed": 0.72}))
 
     # Designation 05, "the Missing One": a copy of a creature you already know, with ONE thing changed by about 30%.
     if index is not None and index >= 14 and index % 3 == 0:
@@ -873,9 +898,19 @@ class Monster:
         self.size = int(cfg.get("size", 34))
         self.color = tuple(cfg.get("color", (150, 50, 50)))
         self.speed = cfg.get("speed", 0)
+        self.stare_frames = 0
         walk_range = cfg.get("range", [0, WIDTH])
         self.range_lo, self.range_hi = walk_range[0], walk_range[1]
         self.direction = 1
+        self.state = "idle"
+        self.look_frozen = False
+        self.look_timer = 0
+        self.attack_warning = 0
+        self.noise_target = None
+        self.investigate_timer = 0
+        self.last_player_position = None
+        self.still_timer = 0
+        self.drop_target_x = self.x
         self.is_copy = False            # True for a Designation 05 copy (it has one thing slightly wrong)
         # flyer
         self.bob_amplitude = cfg.get("bob_amplitude", 30)
@@ -907,6 +942,7 @@ class Monster:
         self.boss_hp = boss_health
         self.exposed_timer = 0
         self.boss_hit_cooldown = 0
+        self.relic_exposed = 0
         # doorstalker (boss): lives inside door-frames, telegraphs, then dashes through one of them
         self.doors = cfg.get("doors", [])
         self.telegraph_time = cfg.get("telegraph", 55)
@@ -985,7 +1021,9 @@ class Monster:
 
     @property
     def vulnerable(self):
-        """Boss weak points have short, readable openings instead of permanent damage windows."""
+        """Boss weak points have short openings; relics can force one brief opening."""
+        if self.relic_exposed > 0:
+            return True
         if self.kind == "doorstalker":
             return self.state == "exposed"
         if self.kind == "beamer":
@@ -1028,14 +1066,100 @@ class Monster:
                 "vx": dx / distance * speed, "vy": dy / distance * speed,
                 "size": size, "turn_rate": homing}
 
-    def update(self, player, projectiles, hidden=False, noise=None):
+    def update(self, player, projectiles, hidden=False, noise=None, facing=1,
+               dark=False, flashlight_dir=1, flashlight_radius=LIGHT_R_MAX):
         """Moves the monster one frame. Returns a list of sound names to play.
         hidden = the player is inside a gap in the recording.  noise = the sounds the player has been making."""
         sounds = []
         self.boss_hit_cooldown = max(0, self.boss_hit_cooldown - 1)
+        self.relic_exposed = max(0, self.relic_exposed - 1)
         self.exposed_timer = max(0, self.exposed_timer - 1)
+        if self.kind == "statue":
+            if self.defeated:
+                return sounds
+            if not dark or hidden:
+                self.stare_frames = 0
+                return sounds
+            dx = player.centerx - self.rect.centerx
+            beam_dx = self.rect.centerx - player.centerx
+            dy = self.rect.centery - player.centery
+            forward = beam_dx * flashlight_dir
+            in_beam = (flashlight_radius > 0 and 0 <= forward <= flashlight_radius and
+                       abs(dy) <= 20 + forward * 0.28)
+            if in_beam:
+                self.stare_frames += 1
+                if self.stare_frames >= STATUE_STARE_FRAMES:
+                    self.defeated = True
+                    sounds.append("defeat")
+            else:
+                self.stare_frames = 0
+                if abs(dx) > self.speed:
+                    self.x += self.speed if dx > 0 else -self.speed
+                self.x = max(0, min(WIDTH - self.size, self.x))
+            return sounds
         if self.kind == "patroller":
             self._patrol()
+
+        elif self.kind == "lurker":
+            # A furniture mimic warns for more than a second before lunging.
+            distance = abs(player.centerx - self.rect.centerx)
+            self.look_timer = self.look_timer + 1 if distance < (92 if hidden else 74) else max(0, self.look_timer - 2)
+            if self.state == "idle" and self.look_timer >= 30:
+                self.state, self.attack_warning = "warning", 48
+                sounds.append("telegraph")
+            elif self.state == "warning":
+                self.attack_warning -= 1
+                if self.attack_warning <= 0:
+                    self.state, self.attack_warning = "lunging", 24
+                    self.direction = 1 if player.centerx >= self.rect.centerx else -1
+                    sounds.append("manifest")
+            elif self.state == "lunging":
+                self.x += self.direction * 8
+                self.attack_warning -= 1
+                if self.attack_warning <= 0:
+                    self.state, self.look_timer = "idle", 0
+
+        elif self.kind == "crawler":
+            # Staying still below it gives the Crawler time to aim a drop. Moving during
+            # its warning breaks its lock; watching it also freezes it overhead.
+            position = (player.centerx, player.centery)
+            moving = self.last_player_position is not None and position != self.last_player_position
+            self.last_player_position = position
+            self.still_timer = 0 if moving else self.still_timer + 1
+            facing_crawler = (self.rect.centerx - player.centerx) * facing > 0
+            self.look_frozen = facing_crawler and abs(self.rect.centerx - player.centerx) < 420
+            if self.state == "idle":
+                if self.look_frozen:
+                    self.look_timer = 0
+                else:
+                    self.look_timer += 1
+                    self.x += self.speed * (1 if player.centerx > self.rect.centerx else -1)
+                    self.x = max(self.range_lo, min(self.range_hi, self.x))
+                if self.still_timer >= 90 and abs(player.centerx - self.rect.centerx) < 270:
+                    self.state, self.attack_warning = "warning", 66
+                    self.drop_target_x = player.centerx
+                    sounds.append("telegraph")
+            elif self.state == "warning":
+                if moving:
+                    self.state, self.attack_warning, self.still_timer = "idle", 0, 0
+                else:
+                    self.attack_warning -= 1
+                    if self.attack_warning <= 0:
+                        self.state = "dropping"
+                        sounds.append("manifest")
+            elif self.state == "dropping":
+                self.x += max(-5, min(5, self.drop_target_x - self.rect.centerx))
+                self.y += 8
+                if self.rect.bottom >= 450:
+                    self.state, self.timer = "recovering", 40
+            elif self.state == "recovering":
+                self.timer -= 1
+                self.y = max(self.base_y, self.y - 9)
+                if self.timer <= 0 or self.y <= self.base_y:
+                    self.y = self.base_y
+                    self.state, self.still_timer = "idle", 0
+            if self.look_timer in (1, 60) or self.state == "warning" and self.attack_warning in (66, 30):
+                sounds.append("click")
 
         elif self.kind == "flyer":
             self.phase += self.bob_speed
@@ -1219,7 +1343,18 @@ class Monster:
         elif self.kind in ("guardian", "secret_boss") and not self.defeated:
             if self.state == "stalking":
                 self.speed = max(0.75, self.speed)
-                self._patrol()
+                # Thrown objects create positioned lures that draw the Guardian from its post.
+                if noise:
+                    newest = next((n for n in reversed(noise) if n.get("thrown")), None)
+                    if newest and abs(newest["x"] - self.rect.centerx) < 420:
+                        self.noise_target = newest["x"]
+                        self.investigate_timer = 100
+                if self.investigate_timer > 0 and self.noise_target is not None:
+                    self._step_toward(self.noise_target)
+                    self.investigate_timer -= 1
+                else:
+                    self.noise_target = None
+                    self._patrol()
                 self.timer -= 1
                 if self.timer <= 0:
                     self.state, self.timer = "windup", 42
@@ -1388,6 +1523,7 @@ def draw_hud(screen, lives, has_key, tape_count, name, message, message_timer, h
         bar_color = (200, 60, 60) if tired else (120, 200, 140)    # red = worn out, cannot run yet
         pygame.draw.rect(screen, bar_color, (14, 144, int(80 * stamina / STAMINA_MAX), 6))
     if battery is not None:                           # the flashlight battery (dark rooms only)
+        draw_text(screen, "FLASHLIGHT", FONTS["mono_small"], (182, 174, 145), 102, 151)
         pygame.draw.rect(screen, (40, 36, 44), (14, 156, 80, 6))
         low = battery < 20
         pygame.draw.rect(screen, (230, 170, 60) if low else (230, 220, 140), (14, 156, int(80 * battery / BATTERY_MAX), 6))
@@ -1402,18 +1538,43 @@ def draw_boss_status(screen, monsters):
     boss = next((m for m in monsters if m.kind in boss_names and not m.defeated), None)
     if boss is None:
         return
-    x, y = WIDTH - 190, 14
-    draw_text(screen, boss_names[boss.kind], FONTS["mono_small"], (202, 194, 190), x, y)
+
+    # A solid, centered plate keeps the boss readout legible over every animated domain background.
+    panel = pygame.Rect((WIDTH - 300) // 2, 8, 300, 66)
+    pygame.draw.rect(screen, (8, 7, 11), panel, border_radius=5)
+    pygame.draw.rect(screen, (146, 119, 103), panel, 2, border_radius=5)
+    pygame.draw.line(screen, (63, 51, 52), (panel.x + 12, panel.y + 27),
+                     (panel.right - 12, panel.y + 27), 1)
+    draw_text(screen, boss_names[boss.kind], FONTS["mono_small"], (242, 232, 218),
+              WIDTH // 2, panel.y + 8, center=True, shadow=(0, 0, 0))
+
+    # Bigger, separated segments and a numeric count make remaining health readable at a glance.
+    count_text = "%d / %d" % (boss.boss_hp, boss.boss_hp_max)
+    draw_text(screen, count_text, FONTS["mono_small"], (247, 242, 232),
+              panel.x + 17, panel.y + 37, shadow=(0, 0, 0))
+    bar_x, bar_y = panel.x + 91, panel.y + 36
+    bar_width, gap, bar_height = 190, 4, 14
+    segment_width = (bar_width - gap * (boss.boss_hp_max - 1)) // boss.boss_hp_max
     for i in range(boss.boss_hp_max):
-        rect = pygame.Rect(x, y + 23, 28, 7)
-        rect.x += i * 34
-        color = (180, 37, 43) if i < boss.boss_hp else (48, 33, 38)
-        pygame.draw.rect(screen, color, rect)
-        pygame.draw.rect(screen, (100, 81, 78), rect, 1)
+        rect = pygame.Rect(bar_x + i * (segment_width + gap), bar_y, segment_width, bar_height)
+        active = i < boss.boss_hp
+        fill = (239, 70, 67) if active else (37, 34, 39)
+        edge = (255, 208, 179) if active else (119, 104, 101)
+        pygame.draw.rect(screen, fill, rect, border_radius=3)
+        if active:
+            pygame.draw.rect(screen, (255, 139, 112), rect.inflate(-4, -8), border_radius=2)
+        pygame.draw.rect(screen, edge, rect, 1, border_radius=3)
+
     if boss.kind == "warden":
-        draw_text(screen, "PHASE %d" % boss.phase, FONTS["mono_small"], (153, 111, 118), x, y + 34)
+        status, color = "PHASE %d" % boss.phase, (227, 197, 158)
+    elif boss.relic_exposed > 0:
+        status, color = "RELIC OPENING", (255, 217, 133)
     elif boss.vulnerable:
-        draw_text(screen, "EXPOSED", FONTS["mono_small"], (190, 205, 176), x, y + 34)
+        status, color = "WEAK POINT OPEN", (220, 245, 196)
+    else:
+        status, color = "WATCH FOR AN OPENING", (181, 169, 164)
+    draw_text(screen, status, FONTS["mono_small"], color, WIDTH // 2, panel.bottom - 17,
+              center=True, shadow=(0, 0, 0))
 
 
 def draw_darkness(surface, cx, cy, r, dense=False):
@@ -1436,6 +1597,29 @@ def draw_darkness(surface, cx, cy, r, dense=False):
         if out_h > 0 and ((band != 2) if dense else (band == 0)):
             pygame.draw.rect(surface, BLACK, (cx - out_h, y, out_h - in_h, 2))
             pygame.draw.rect(surface, BLACK, (cx + in_h, y, out_h - in_h, 2))
+
+
+def draw_flashlight_darkness(surface, cx, cy, reach, direction):
+    """Reveal a narrow forward-facing flashlight cone through the dark-room vignette."""
+    cx, cy = int(cx), int(cy)
+    for y in range(0, HEIGHT, 2):
+        dy = abs(y + 1 - cy)
+        far = reach
+        if dy > 20 + reach * 0.28:
+            far = 0
+        near = max(0, int((dy - 20) / 0.28)) if dy > 20 else 0
+        if far <= near:
+            pygame.draw.rect(surface, BLACK, (0, y, WIDTH, 2))
+            continue
+        x1, x2 = cx + direction * near, cx + direction * far
+        lo, hi = sorted((x1, x2))
+        band = (y // 2) % 3
+        if band != 2:
+            pygame.draw.rect(surface, BLACK, (0, y, max(0, lo), 2))
+            pygame.draw.rect(surface, BLACK, (min(WIDTH, hi), y, max(0, WIDTH - hi), 2))
+        if band == 0:
+            edge = max(5, int((far - near) * 0.08))
+            pygame.draw.rect(surface, BLACK, (max(lo, hi - edge), y, min(edge, hi - lo), 2))
 
 
 def draw_vignette(screen, amount):
@@ -1519,7 +1703,7 @@ def draw_artifact(surface, artifact, frame):
 
 
 def draw_unlisted_figure(surface, cx, by, frame):
-    """The thing in the secret room. It just stands there. It never moves toward you."""
+    """The unlisted figure behind a hidden wall panel; it stands still and does not pursue."""
     body = (30, 28, 34)
     pygame.draw.polygon(surface, body, [(cx - 6, by), (cx + 6, by), (cx + 4, by - 38), (cx - 4, by - 38)])
     pygame.draw.line(surface, body, (cx - 5, by - 34), (cx - 8, by - 14), 3)
@@ -1694,10 +1878,13 @@ def show_controls(screen, clock):
         "RUN      Hold Shift (uses stamina, and it is LOUD)",
         "JUMP     Space, Up, or W  (hold = higher)",
         "HIDE     Down / S / E in a footage gap (again = leave)",
-        "PAUSE    Esc",
+        "PAUSE    Esc       FULLSCREEN    F11",
         "SKIP     Tab with the <dev> title equipped",
         "READ     Walk into a cassette or a note",
+        "DARK     Flashlight points where you last moved",
+        "STATUE   Keep it in the beam for 3 seconds",
         "",
+        "F        Throw a lure in the Gate's room. R spends a relic in boss rooms.",
         "GOAL     Find the KEY, then reach the DOOR.",
         "",
         "The Guide gives one rule per room.",
@@ -1708,7 +1895,7 @@ def show_controls(screen, clock):
         screen.fill((14, 10, 16))
         draw_text(screen, "CONTROLS", FONTS["title"], WHITE, WIDTH // 2, 70, center=True)
         for i, line in enumerate(lines):
-            draw_text(screen, line, FONTS["mono"], (200, 195, 205), 70, 125 + i * 28)
+            draw_text(screen, line, FONTS["mono"], (200, 195, 205), 70, 112 + i * 26)
         draw_text(screen, "Press ENTER", FONTS["mono_small"], (95, 90, 100), WIDTH // 2, HEIGHT - 26, center=True)
 
     wait_for_key(screen, clock, draw)
@@ -2129,6 +2316,7 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
     room_no = plan["room_no"]
     safe = plan["safe"]
     dark = plan["dark"]
+    loop_hall = room_no in EXTRAS.get("loop_hallways", [])
 
     # --- Build everything in the room from the JSON ---
     platforms = [pygame.Rect(*p) for p in room_platforms(room)]
@@ -2145,6 +2333,9 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
     particles = visuals.Particles()
     sprite = visuals.PlayerSprite()
     escaping = 0                                 # counts up while the door swings open
+    loop_returned = False
+    loop_solved = False
+    loop_backtrack_dir = 0
     door = pygame.Rect(*room["door"])
     key_rect = pygame.Rect(room["key"][0], room["key"][1], KEY_SIZE, KEY_SIZE)
     tape_text = room.get("scroll", "")
@@ -2153,6 +2344,8 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
         tape_rect = pygame.Rect(room["scroll_pos"][0], room["scroll_pos"][1], TAPE_W, TAPE_H)
     tape_taken = tape_rect is None or tape_text in collected
     monsters = build_monsters(room, difficulty, index, strip=safe)
+    boss_kind = next((m.kind for m in monsters if m.kind in
+                      ("doorstalker", "beamer", "summoner", "guardian", "warden", "secret_boss")), None)
     projectiles = []            # each is a dict: x, y, vx, size
 
     # --- Extras for this room ---
@@ -2195,9 +2388,12 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
     facing = 1
     has_key = False
     has_charge = False                             # carrying the boss-defeating charge item
+    relics_available = len(collected_artifacts)    # room-local uses; collected relics stay recorded for the hidden boss
     stamina = STAMINA_MAX                          # running uses this up; standing or walking refills it
     tired = False                                  # True after stamina hits zero: no running until it recovers
     noise_events = []                              # every sound you make: {"x", "y", "radius", "life"}. Creatures listen to these.
+    throwables = []
+    throwables_left = THROW_LIMIT if any(m.kind == "guardian" for m in monsters) else 0
     key_from_boss = bool(room.get("key_from_boss"))
     if key_from_boss:
         key_rect = pygame.Rect(-300, -300, KEY_SIZE, KEY_SIZE)   # parked off-screen until the boss drops it
@@ -2267,6 +2463,28 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
                         found_timer = 0
                         player.centerx = hide_spot.centerx
                         sound.play("click")
+                elif event.key == pygame.K_r and boss_kind and relics_available > 0 and not escaping:
+                    relics_available -= 1
+                    used_relic = ARTIFACTS[relics_available]
+                    target_boss = next((m for m in monsters if m.kind == boss_kind and not m.defeated), None)
+                    if target_boss is not None:
+                        has_charge = True
+                        target_boss.relic_exposed = 150
+                        if target_boss.kind in ("guardian", "secret_boss"):
+                            target_boss.state, target_boss.timer = "stunned", 150
+                        message, message_timer = "%s // THE DOMAIN OPENS" % used_relic.replace("_", " ").upper(), 120
+                        sound.play("manifest")
+                        warning_flicker = max(warning_flicker, 65)
+                    else:
+                        collected_artifacts.append(used_relic)
+                elif event.key == THROW_KEY and throwables_left > 0 and not escaping:
+                    throwables_left -= 1
+                    tx = max(18, min(WIDTH - 18, player.centerx + facing * 190))
+                    ty = max(30, player.centery - 26)
+                    throwables.append({"x": float(player.centerx), "y": float(player.centery),
+                                       "tx": float(tx), "ty": float(ty), "life": 22})
+                    sound.play("click")
+                    message, message_timer = "OBJECT THROWN // THE ROOM LISTENED", 75
             elif event.type == pygame.KEYUP:
                 if event.key in JUMP_KEYS and vel_y < JUMP_CUT:
                     vel_y = JUMP_CUT                 # let go early = shorter hop (but never a tiny one)
@@ -2288,6 +2506,10 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
             player.x += max(-3, min(3, door.centerx - player.centerx))     # walk into the doorway
         if move:
             facing = move
+        if loop_hall and loop_returned and not loop_solved and move == loop_backtrack_dir:
+            loop_solved = True
+            message, message_timer = "THE HALL LETS YOU GO", 90
+            sound.play("manifest")
 
         # Running: hold Shift while moving. It is faster, but it drains stamina and it is loud.
         shift = keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT]
@@ -2405,7 +2627,10 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
                     warning_alarm_played = True
             trap["alarm_active"] = warning_now
         for m in monsters:
-            for name in m.update(player, projectiles, hidden, noise_events):
+            for name in m.update(player, projectiles, hidden, noise_events, facing,
+                                 dark=dark, flashlight_dir=facing,
+                                 flashlight_radius=(LIGHT_R_MIN + (LIGHT_R_MAX - LIGHT_R_MIN) *
+                                 min(1.0, RUN["battery"] / (BATTERY_MAX * 0.5))) if RUN["battery"] > 0 else 0):
                 if name == "telegraph":
                     if not warning_alarm_played:
                         sound.play("alarm")
@@ -2415,6 +2640,10 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
                     sound.play(name)
                 if name == "shoot":
                     particles.burst(m.rect.centerx, m.rect.centery, 8, (150, 240, 150), speed=2.2, life=18, size=3, gravity=0)
+                elif name == "defeat" and m.kind == "statue":
+                    particles.burst(int(m.x + m.size / 2), int(m.y + m.size / 2),
+                                    30, (180, 190, 193), speed=2.8, life=48, size=3)
+                    message, message_timer = "THE STATUE CRUMBLES", 90
                 elif name == "wake":
                     particles.burst(m.rect.centerx, m.rect.centery, 10, (190, 80, 220), speed=2.0, life=24, size=3)
                     scare_flash = 10
@@ -2450,6 +2679,15 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
             pr["y"] += pr.get("vy", 0.0)
         projectiles[:] = [pr for pr in projectiles
                           if -30 < pr["x"] < WIDTH + 30 and -30 < pr["y"] < HEIGHT + 30]
+        for obj in throwables:
+            obj["life"] -= 1
+            obj["x"] += (obj["tx"] - obj["x"]) / max(1, obj["life"] + 1)
+            obj["y"] += (obj["ty"] - obj["y"]) / max(1, obj["life"] + 1)
+            if obj["life"] == 0:
+                noise_events.append({"x": obj["tx"], "y": obj["ty"], "radius": 450,
+                                     "life": 150, "thrown": True})
+                sound.play("manifest")
+        throwables[:] = [obj for obj in throwables if obj["life"] > 0]
 
         # ---------- 3b. Extras: footage gaps, the Auditor, flashlight, Hush, secret wall ----------
         if hide_spot is not None and not hidden and not escaping and message_timer == 0 and player.colliderect(hide_spot):
@@ -2505,24 +2743,30 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
                 message, message_timer = "IT HEARD YOU.", 60
         if secret is not None:
             if not secret_found and player.colliderect(secret["panel"]):
-                secret_found = True
-                if room_no not in settings["secrets"]:
-                    settings["secrets"].append(room_no)
-                    save_settings()
-                if secret["reward"] == "battery":
-                    RUN["battery"] = BATTERY_MAX
-                elif lives < max_lives():
-                    lives += 1
-                message, message_timer = "A WALL GIVES WAY.", 90
-                sound.play("manifest")
-                particles.burst(secret["panel"].centerx, secret["panel"].centery, 20, (120, 100, 90), speed=2.4, life=34, size=3)
+                if secret_panel_locked(secret):
+                    message, message_timer = "ARCHIVIST TITLE REQUIRED", 70
+                else:
+                    secret_found = True
+                    if room_no not in settings["secrets"]:
+                        settings["secrets"].append(room_no)
+                        save_settings()
+                        if len(settings["secrets"]) >= 5 and unlock_title("WALL READER"):
+                            show_title_recovered(screen, clock, "WALL READER")
+                    if secret["reward"] == "battery":
+                        RUN["battery"] = BATTERY_MAX
+                    elif lives < max_lives():
+                        lives += 1
+                    message, message_timer = "A WALL GIVES WAY.", 90
+                    sound.play("manifest")
+                    particles.burst(secret["panel"].centerx, secret["panel"].centery, 20, (120, 100, 90), speed=2.4, life=34, size=3)
             if secret_found:
                 secret_open = min(1.0, secret_open + 0.05)
 
         # ---------- 4. Getting hit (and defeating a boss) ----------
         if escaping:
             pass                                     # no hits while the door is opening
-        elif invincible > 0 and not fatal_hit:
+        elif invincible > 0 and not fatal_hit and not any(
+                m.kind == "statue" and not m.defeated and player.colliderect(m.rect) for m in monsters):
             invincible -= 1
         else:
             hit_from = None
@@ -2531,6 +2775,10 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
             for m in monsters:
                 if m.defeated or not player.colliderect(m.rect):
                     continue
+                if m.kind == "statue":
+                    hit_from = m.rect.centerx
+                    fatal_hit = True
+                    break
                 if hidden and m.kind in DESIGNATIONS:
                     continue                         # you are between frames: it walks right past you
                 last_pos = m.rect.topleft
@@ -2669,6 +2917,7 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
             sound.play("pickup")
             particles.burst(battery_item.centerx, battery_item.centery, 12, (150, 240, 170), speed=2.2, life=28, size=3)
         if artifact is not None and player.colliderect(artifact["rect"]):
+            artifact_text = artifact.get("text", artifact.get("name", "RELIC RECOVERED"))
             artifact_id = artifact["id"]
             if artifact_id not in collected_artifacts:
                 collected_artifacts.append(artifact_id)
@@ -2677,7 +2926,7 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
             message, message_timer = "RELIC RECOVERED  //  %d/3" % count, 110
             sound.play("pickup")
             particles.burst(player.centerx, player.centery, 20, (188, 174, 129), speed=2.8, life=34, size=3)
-            show_tape(screen, clock, artifact.get("text", artifact.get("name", "RELIC RECOVERED")), chap_no, world)
+            show_tape(screen, clock, artifact_text, chap_no, world)
             if count == len(ARTIFACTS):
                 message, message_timer = "THREE PIECES. A DOOR BELOW THE RECORDING OPENS.", 180
                 sound.play("manifest")
@@ -2702,7 +2951,19 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
             show_tape(screen, clock, secret["text"], chap_no, world)
 
         if player.colliderect(door) and escaping == 0:
-            if has_key:
+            if has_key and loop_hall and not loop_solved:
+                if not loop_returned:
+                    loop_returned = True
+                    spawn_x = room["player_start"][0]
+                    loop_backtrack_dir = 1 if spawn_x + PLAYER_W // 2 > door.centerx else -1
+                    player.topleft = room["player_start"]
+                    vel_y = 0
+                    message, message_timer = "THE HALL REPEATS // TURN BACK ONCE", 150
+                    sound.play("static")
+                    warning_flicker = max(warning_flicker, 50)
+                else:
+                    message, message_timer = "THE ROOM IS STILL WAITING", 60
+            elif has_key:
                 escaping = 1                 # the door swings open, you step through, the picture fades
                 sound.play("escape")
                 particles.burst(door.centerx, door.centery, 26, (240, 240, 200), speed=3.2, life=34, size=3, gravity=-0.02)
@@ -2719,6 +2980,8 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
         # ---------- 6. Drawing ----------
         try:
             bg.draw(world, frame, player.centerx, warning_flicker)
+            if boss_kind:
+                visuals.draw_boss_domain(world, boss_kind, frame)
         except pygame.error:
             world.fill(tuple(chapter.get("sky", (20, 20, 30))))   # picture trouble: at least show a plain colored room
         for px, pw in pits:
@@ -2736,7 +2999,7 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
         for mk in marks:
             draw_mark(world, mk, frame)
         if secret is not None:
-            if title_active("ARCHIVIST"):
+            if title_active("ARCHIVIST") or title_active("WALL READER"):
                 visuals.add_glow(world, secret["panel"].centerx, secret["panel"].centery, 52, (43, 34, 21))
             draw_secret_panel(world, secret, secret_open, frame)
             if secret_found and secret_open >= 0.6 and not secret_note_taken:
@@ -2773,6 +3036,9 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
                 pygame.draw.circle(world, (205, 215, 225), (m.rect.centerx, m.rect.top - 10), 4, 1)
         for pr in projectiles:
             visuals.draw_projectile(world, pr, frame)
+        for obj in throwables:
+            pygame.draw.circle(world, (117, 91, 64), (int(obj["x"]), int(obj["y"])), 5)
+            pygame.draw.circle(world, (190, 160, 118), (int(obj["x"]), int(obj["y"])), 5, 1)
         if not hidden:
             try:
                 draw_player(world, player, facing, invincible, frame, sprite)
@@ -2788,7 +3054,8 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
             light_r = LIGHT_R_MIN + (LIGHT_R_MAX - LIGHT_R_MIN) * min(1.0, b / 0.5)
             if RUN["battery"] < 20 and (frame // 3) % 9 == 0:
                 light_r *= 0.55                           # a dying battery flickers
-            draw_darkness(world, player.centerx, player.centery, light_r)
+            draw_flashlight_darkness(world, player.centerx, player.centery,
+                                     light_r if RUN["battery"] > 0 else 0, facing)
             visuals.draw_door(world, door, has_key, frame, min(1.0, escaping / 16))     # the goal is never lost in the dark
             if not has_key:
                 visuals.draw_key(world, key_rect, frame)
@@ -2817,8 +3084,14 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
             draw_audit_overlay(screen, frame, audit_state, audit_warning, audit_scan)
         message_timer = max(0, message_timer - 1)
         draw_hud(screen, lives, has_key, len(collected), plan["label"], message, message_timer, has_charge,
-                 stamina, tired, RUN["battery"] if dark else None)
+                 stamina, tired, RUN["battery"] if dark else None, len(collected_artifacts))
         draw_boss_status(screen, monsters)
+        if throwables_left:
+            draw_text(screen, "F: LURE  %d" % throwables_left, FONTS["mono_small"],
+                      (177, 159, 127), WIDTH - 145, 174)
+        if boss_kind and relics_available:
+            draw_text(screen, "R: RELIC  %d" % relics_available, FONTS["mono_small"],
+                      (202, 178, 124), WIDTH - 145, 194)
         if frame < 20:
             visuals.fade(screen, 255 - frame * 13)                   # fade in from black
         if escaping > 12:

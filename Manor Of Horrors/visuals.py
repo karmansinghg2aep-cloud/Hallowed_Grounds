@@ -857,10 +857,116 @@ class PlayerSprite:
 # ------------------------------------------------------------------
 # monsters
 # ------------------------------------------------------------------
+def draw_boss_domain(surface, kind, frame):
+    """Tint and reshape boss rooms into the space each presence seems to own."""
+    palettes = {
+        "doorstalker": ((23, 8, 13), (156, 38, 42)),
+        "beamer": ((7, 17, 25), (71, 170, 197)),
+        "summoner": ((25, 19, 22), (171, 137, 91)),
+        "guardian": ((19, 20, 24), (149, 125, 86)),
+        "warden": ((14, 8, 18), (165, 46, 65)),
+        "secret_boss": ((21, 20, 18), (189, 174, 139)),
+    }
+    dark, accent = palettes.get(kind, ((18, 14, 20), (140, 50, 60)))
+    veil = pygame.Surface((W, H), pygame.SRCALPHA)
+    veil.fill((*dark, 126))
+    surface.blit(veil, (0, 0))
+    # The room's edges pull toward its center, suggesting the boss is replacing the space.
+    pygame.draw.rect(surface, (*accent, 110), (8, 72, W - 16, H - 90), 1)
+    if kind == "doorstalker":
+        for i in range(5):
+            width = 90 + i * 82
+            x = (W - width) // 2
+            shift = int(math.sin(frame * 0.035 + i) * (i + 1) * 3)
+            pygame.draw.rect(surface, mix(dark, accent, 0.22 + i * 0.09),
+                             (x + shift, 92 + i * 13, width, 316 - i * 25), 2)
+        for x in (72, 728):
+            pygame.draw.line(surface, accent, (x, 90), (x + int(math.sin(frame * .04) * 8), 420), 1)
+    elif kind == "beamer":
+        for x in range(-120, W + 120, 52):
+            pygame.draw.line(surface, (42, 103, 124), (400, 82), (x, 446), 1)
+        scan_y = 125 + int((frame * 1.7) % 260)
+        pygame.draw.line(surface, (83, 180, 202), (50, scan_y), (W - 50, scan_y), 2)
+        pygame.draw.rect(surface, (72, 150, 177), (26, 98, W - 52, H - 122), 1)
+    elif kind == "summoner":
+        # A courtroom with no audience: columns and a raised bench frame the Counsel.
+        for x in (92, 235, 565, 708):
+            pygame.draw.rect(surface, (39, 32, 32), (x, 86, 16, 305))
+            pygame.draw.rect(surface, (121, 91, 65), (x - 8, 82, 32, 8))
+            pygame.draw.rect(surface, (121, 91, 65), (x - 5, 386, 26, 7))
+        pygame.draw.line(surface, accent, (60, 130), (740, 130), 2)
+        for x in range(110, 720, 72):
+            pygame.draw.line(surface, (65, 47, 44), (x, 131), (x + 24, 166), 1)
+    elif kind in ("guardian", "secret_boss"):
+        # A sealed threshold and iron bars make this fight feel guarded, not like a normal room.
+        pygame.draw.arc(surface, accent, (180, 56, 440, 380), 0, math.pi, 3)
+        for x in range(220, 601, 38):
+            pygame.draw.line(surface, (61, 57, 55), (x, 96), (x, 436), 2)
+        pygame.draw.line(surface, accent, (190, 282), (610, 282), 2)
+        pygame.draw.rect(surface, (7, 7, 9), (344, 95, 112, 330), 2)
+    elif kind == "warden":
+        # The Record's arena folds into a ledger grid with a receding, broken timecode.
+        vanishing = (400 + int(math.sin(frame * .025) * 28), 100)
+        for x in range(-160, W + 180, 64):
+            pygame.draw.line(surface, (81, 38, 57), vanishing, (x, 460), 1)
+        for y in (180, 235, 300, 374, 448):
+            pygame.draw.line(surface, (88, 39, 57), (28, y), (772, y), 1)
+        for i in range(6):
+            x = (frame * 2 + i * 157) % W
+            pygame.draw.line(surface, (140, 43, 59), (x, 80), (x + 34, 80), 2)
+    pygame.draw.rect(surface, (*accent, 80), (5, 70, W - 10, H - 76), 2)
+
+
+def _lurker(surface, m, frame, player):
+    """A wardrobe-shaped mimic; the scratched seam widens as its lunge warning advances."""
+    if m.defeated:
+        return
+    r = m.rect
+    pulse = int(18 + 10 * (0.5 + 0.5 * math.sin(frame * 0.22)))
+    pygame.draw.rect(surface, (25, 20, 21), r.inflate(8, 5), border_radius=3)
+    pygame.draw.rect(surface, (63, 43, 34), r, border_radius=2)
+    pygame.draw.rect(surface, (113, 81, 55), r, 2, border_radius=2)
+    pygame.draw.line(surface, (24, 19, 20), (r.centerx, r.top + 3), (r.centerx, r.bottom - 3), 2)
+    # Three old gouges make the wrong cabinet identifiable before it becomes active.
+    for scratch in range(3):
+        sy = r.top + 12 + scratch * 6
+        pygame.draw.line(surface, (30, 21, 19), (r.left + 5, sy), (r.left + 13, sy - 4), 1)
+    pygame.draw.circle(surface, (193, 157, 83), (r.centerx - 5, r.centery), 2)
+    opening = 2 + int(max(0, 72 - m.attack_warning) / 8) if m.state == "warning" else 2
+    pygame.draw.line(surface, (5, 4, 7), (r.centerx + 1, r.top + 7),
+                     (r.centerx + 1 + opening, r.bottom - 7), 1 + opening // 3)
+    if m.state in ("warning", "lunging"):
+        pygame.draw.circle(surface, (pulse + 70, 31, 35), (r.centerx, r.top + 8), 2)
+
+
+def _crawler(surface, m, frame, player):
+    """Long-limbed ceiling shape that advances only while outside the player's gaze."""
+    if m.defeated:
+        return
+    r = m.rect
+    cx, cy = r.centerx, r.centery
+    shade = (71, 72, 78) if m.look_frozen else (25, 24, 31)
+    pygame.draw.ellipse(surface, shade, (r.x + 4, r.y + 8, r.w - 8, r.h - 14))
+    pygame.draw.line(surface, (12, 11, 16), (cx, r.top + 5), (cx, r.top - 13), 3)
+    for side in (-1, 1):
+        wobble = int(math.sin(frame * 0.12 + side) * 3)
+        pygame.draw.lines(surface, shade, False,
+                          [(cx + side * 7, r.y + 12), (cx + side * 20, r.y + 2 + wobble),
+                           (cx + side * 24, r.y - 9), (cx + side * 18, r.y - 17)], 3)
+        pygame.draw.lines(surface, shade, False,
+                          [(cx + side * 5, r.y + 18), (cx + side * 17, r.y + 27 - wobble),
+                           (cx + side * 22, r.y + 38), (cx + side * 14, r.y + 43)], 3)
+    eye = (190, 41, 45) if not m.look_frozen else (167, 164, 145)
+    pygame.draw.circle(surface, eye, (cx - 4, cy + 1), 2)
+    pygame.draw.circle(surface, eye, (cx + 4, cy + 1), 2)
+
+
 def draw_monster(surface, m, frame, player):
     {"patroller": _patroller, "flyer": _flyer, "chaser": _chaser, "shooter": _shooter,
+     "lurker": _lurker, "crawler": _crawler,
      "doorstalker": _doorstalker, "beamer": _beamer, "summoner": _summoner,
-     "guardian": _guardian, "warden": _warden, "secret_boss": _witness}.get(m.kind, _patroller)(surface, m, frame, player)
+     "guardian": _guardian, "warden": _warden, "secret_boss": _witness,
+     "statue": _unmoored}.get(m.kind, _patroller)(surface, m, frame, player)
     if getattr(m, "is_copy", False) and not m.defeated:
         # Designation 05 is almost the same picture, but its color channels cannot agree.
         r = m.rect
@@ -882,6 +988,34 @@ def draw_charge_item(surface, rect, frame):
     pygame.draw.rect(surface, (140, 200, 255), (cx - 3, body.top - 3, 6, 3))
     bolt = [(cx + 2, cy - 8), (cx - 3, cy + 1), (cx, cy + 1), (cx - 2, cy + 8), (cx + 4, cy - 2), (cx + 1, cy - 2)]
     pygame.draw.polygon(surface, mix((200, 230, 255), (255, 255, 255), pulse), bolt)
+
+
+def _unmoored(surface, m, frame, player):
+    """A thin, damaged human statue with a bowed head and unnaturally long arms."""
+    if m.defeated:
+        return
+    r = m.rect
+    cx, by = r.centerx, r.bottom
+    stone = (119, 119, 116) if m.stare_frames == 0 else (150, 151, 146)
+    shade = (48, 48, 50)
+    pygame.draw.ellipse(surface, shade, (cx - 9, by - 33, 18, 10))
+    pygame.draw.polygon(surface, stone, [(cx - 5, by - 31), (cx + 6, by - 30),
+                                         (cx + 9, by - 8), (cx + 5, by - 2),
+                                         (cx - 6, by - 4), (cx - 10, by - 13)])
+    pygame.draw.ellipse(surface, stone, (cx - 7, by - 43, 14, 15))
+    pygame.draw.line(surface, shade, (cx - 2, by - 39), (cx + 4, by - 37), 2)
+    pygame.draw.line(surface, stone, (cx - 6, by - 27), (cx - 12, by - 8), 4)
+    pygame.draw.line(surface, stone, (cx + 6, by - 27), (cx + 11, by - 4), 4)
+    pygame.draw.line(surface, shade, (cx - 5, by - 4), (cx - 9, by), 3)
+    pygame.draw.line(surface, shade, (cx + 5, by - 4), (cx + 8, by), 3)
+    pygame.draw.line(surface, shade, (cx - 2, by - 32), (cx + 1, by - 25), 1)
+    pygame.draw.line(surface, shade, (cx + 2, by - 18), (cx - 2, by - 12), 1)
+    if m.stare_frames:
+        pct = min(1.0, m.stare_frames / 180.0)
+        bar = pygame.Rect(cx - 15, by - 52, 30, 4)
+        pygame.draw.rect(surface, (24, 22, 25), bar)
+        pygame.draw.rect(surface, (226, 220, 184), (bar.x, bar.y, int(bar.w * pct), bar.h))
+        pygame.draw.rect(surface, (118, 111, 97), bar, 1)
 
 
 def _beamer(surface, m, frame, player):

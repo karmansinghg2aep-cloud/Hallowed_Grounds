@@ -20,7 +20,7 @@ The five tapes are an intake-and-copying procedure disguised as an escape test. 
 |---|---|---|---|
 | **The Auditor** | The building's final identity check. It compares the living subject with the copy being assembled from their memories. | It has no stable body. A red timecode tint and a rising alarm precede its scan. | Enter a footage gap before the scan begins and remain still. If it verifies you, it ends the run in one hit. |
 | **The Hush** | The silence left by subjects who stopped responding. | An almost unseen presence that drains room sound as it nears. The picture closes in from the edges. | Stop moving while the sound is gone, or leave its range until the room returns. |
-| **The Unlisted** | A resident who predates the Program and is not part of the reconstruction. | A pale, blank-faced figure in secret rooms. It stands still and does not pursue the player. Its stillness is not proof that it is harmless. | Leave it alone. The notes disagree about whether the Guide can hear it. |
+| **The Unlisted** | A resident who predates the Program and is not part of the reconstruction. | A pale, blank-faced figure behind certain hidden wall panels. It stands still and does not pursue the player. Its stillness is not proof that it is harmless. | Leave it alone. The notes disagree about whether the Guide can hear it. |
 
 ## The five recorded presences
 
@@ -59,3 +59,53 @@ The Record is a living index card made from erased attempts. Sprocket holes run 
 The old metal lockers are removed from the fiction. A gap is a place where the recording failed to agree with itself: a narrow tear in the image that temporarily hides the player between frames. The player must stay still to remain there. A nearby Designation can eventually find the gap, and the Auditor cannot verify someone who is inside it.
 
 The ending's **STAY** choice joins the recorded voices in their quiet room and continues the loop. **LET GO** ends the current subject's part in the reconstruction.
+
+## New designations added from the mechanics draft
+
+### 06 — The Hush
+
+The Hush remains an unseen presence. Its signature is the room's sound draining away over two seconds. Stop moving while the silence holds; stepping, jumping, or running gives it your position.
+
+### 07 — The Lurker
+
+A wardrobe or cabinet that learned to imitate a safe hiding place. In rooms 16, 27, 44, and 49, three gouges mark the wrong cabinet. Stay beside it for half a second and its seam begins to glow; it lunges after a clear 0.8 second warning. Keep moving and do not treat every piece of furniture as safety.
+
+### 08 — The Crawler
+
+A long-limbed shape pressed against the ceiling. It creeps while the subject looks away. If the subject stands still within its reach for 1.5 seconds, clicking warns of a ceiling drop. Moving during the 1.1 second warning makes it lose its aim; otherwise it drops onto the last position, then climbs back up. In the side-view game, face it to freeze it overhead. It appears in rooms 12, 22, 37, and 40.
+
+### 09 — The Unmoored
+
+The Unmoored are the bodies the Program experimented on after deciding that a subject's mind was the wrong variable. Their bodies were reshaped into thin stone figures while their minds remained awake. They believe that killing the next subject will release them from the room and restore their bodies. In darkness they approach the player. The flashlight pins one in place; keeping it in the beam for three seconds makes it deteriorate into dust. Touch is fatal. They appear in dark rooms 13, 17, 25, and 32.
+
+## Adapted mechanics
+
+The project remains a side-view platformer with discrete rooms and its established VHS story. The draft's first-person camera, no-tape premise, and multi-screen scrolling rooms would require a different game structure, so their rules were translated where possible instead of replacing the game. The Crawler uses player facing in place of a 3D view cone; existing footage gaps cover hiding; safe rooms and existing per-room saves act as quiet rooms and checkpoints. Wrong room signs, death marks, secret walls, notes, battery rooms, and the ending choice were already present.
+
+The Guardian room supplies three throws. Press **F** to send a clattering lure; the Guardian leaves its patrol to inspect the landing point, giving the player a chance to pass its post. Collected relics remain in the evidence collection and unlock the hidden Witness room. In a boss room, press **R** to spend one relic for a short forced weak-point opening and a charge for the strike. The relic count stays visible; the boss HUD shows remaining relic uses. Loop halls appear in rooms 14, 32, and 45. Their first apparent exit returns the player to the entrance; moving back from that point breaks the loop.
+
+
+## Secret-wall guide
+
+Secret panels are room-specific and use the fixed layout seed, so the side and panel position are consistent. These are hidden notes and small wall cavities, not separate playable rooms. Find the panel on the listed side near the floor and walk into it; it opens automatically. The panel is typically set at y=400. A faint chalk arrow may point toward it. The five **UNLISTED** panels require the **ARCHIVIST** title equipped to open.
+
+| Room | Wall | Clue / reward |
+|---:|---|---|
+| 3 | Right | Scratched wall looks a different color; life reward. |
+| 7 | Left | **UNLISTED**; requires ARCHIVIST; life reward. |
+| 11 | Left | Risky placement; battery reward. |
+| 15 | Right | **UNLISTED**; requires ARCHIVIST; life reward. |
+| 21 | Right | Life reward. |
+| 24 | Right | Life reward. |
+| 29 | Right | **UNLISTED**, risky placement; battery reward. |
+| 33 | Left | **UNLISTED**; requires ARCHIVIST; life reward. |
+| 36 | Right | Life reward. |
+| 39 | Left | Risky placement; life reward. |
+| 45 | Left | **UNLISTED**; requires ARCHIVIST; life reward. |
+| 48 | Right | Life reward. |
+
+Finding five different secret walls unlocks the **WALL READER** title. Equip it from **Recovered Titles** to make hidden wall panels glow; it does not bypass the ARCHIVIST requirement. **ARCHIVIST** unlocks after recovering three story files and must be equipped to open the five unlisted wall panels.
+
+## Secret boss: The Witness
+
+Collect all three relics, then finish the final room and defeat the Record/Warden. The relics are in rooms 13 (**Bell Clapper**), 33 (**Sealed Writ**), and 47 (**Negative Frame**). Once the final boss is defeated, the game offers the unsealed room; choose **ENTER THE ROOM** to fight the Witness. Each relic also has a boss-fight use: press **R** during a boss encounter to spend one for a temporary weak-point opening and strike charge. Spending relic charges does not erase them from your collected set, so the hidden boss stays unlocked.

@@ -862,6 +862,17 @@
           300,
           586
         ]
+      },
+      {
+        "kind": "crawler",
+        "x": 520,
+        "y": 42,
+        "size": 36,
+        "speed": 1.25,
+        "range": [
+          90,
+          710
+        ]
       }
     ],
     "player_start": [
@@ -936,7 +947,7 @@
       40,
       400
     ],
-    "scroll": "TAPE 02 [09:03] DESIGNATION 02 forms where the signal loses a frame. A rising whine means it is choosing a place to fall. Move clear before the break.",
+    "scroll": "TAPE 02 [09:03] DESIGNATION 02 forms where the signal loses a frame. A rising whine means it is choosing a place to fall. Move clear before the break. BODY TRIALS: The minds were not the first thing they experimented on. They altered the subjects' bodies and left the minds awake inside them. The survivors call themselves the Unmoored. They believe killing the next subject will finally set them free. When one moves in the dark, keep the flashlight on it until the stone gives way.",
     "scroll_pos": [
       270,
       300
@@ -1170,6 +1181,12 @@
         ],
         "bob_amplitude": 35,
         "bob_speed": 0.05
+      },
+      {
+        "kind": "lurker",
+        "x": 540,
+        "y": 426,
+        "size": 38
       }
     ],
     "player_start": [
@@ -1674,6 +1691,17 @@
         "fire_interval": 100,
         "align_tolerance": 40,
         "projectile_speed": 5
+      },
+      {
+        "kind": "crawler",
+        "x": 330,
+        "y": 42,
+        "size": 36,
+        "speed": 1.35,
+        "range": [
+          80,
+          700
+        ]
       }
     ],
     "player_start": [
@@ -2083,6 +2111,12 @@
         "fire_interval": 120,
         "align_tolerance": 40,
         "projectile_speed": 4.5
+      },
+      {
+        "kind": "lurker",
+        "x": 300,
+        "y": 426,
+        "size": 38
       }
     ],
     "player_start": [
@@ -3080,6 +3114,17 @@
         "speed": 2.3,
         "detect_radius": 120,
         "sleep_radius": 300
+      },
+      {
+        "kind": "crawler",
+        "x": 520,
+        "y": 42,
+        "size": 36,
+        "speed": 1.4,
+        "range": [
+          90,
+          710
+        ]
       }
     ],
     "player_start": [
@@ -3387,6 +3432,17 @@
         ],
         "bob_amplitude": 20,
         "bob_speed": 0.04
+      },
+      {
+        "kind": "crawler",
+        "x": 290,
+        "y": 42,
+        "size": 36,
+        "speed": 1.35,
+        "range": [
+          80,
+          700
+        ]
       }
     ],
     "player_start": [
@@ -3813,6 +3869,12 @@
           300,
           560
         ]
+      },
+      {
+        "kind": "lurker",
+        "x": 420,
+        "y": 426,
+        "size": 38
       }
     ],
     "player_start": [
@@ -4388,6 +4450,12 @@
         ],
         "bob_amplitude": 25,
         "bob_speed": 0.05
+      },
+      {
+        "kind": "lurker",
+        "x": 510,
+        "y": 426,
+        "size": 38
       }
     ],
     "player_start": [

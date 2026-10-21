@@ -25,7 +25,8 @@ Run a no-window launch check from the project folder with `python manor.py --smo
 - Start a new run, quit, relaunch, and confirm all three save slots and settings persist.
 - Confirm old source-folder saves migrate on the machine that has them.
 - Play the full game on Easy, Normal, and Hard; test each boss, ending, and recovered-title reward.
-- Test keyboard remapping or document the fixed controls, window sizing, audio, and quitting.
+- Test keyboard remapping or document the fixed controls, window sizing, audio, and quitting. The Guardian lure uses **F** (three throws per fight).
+- In dark rooms 13, 17, 25, and 32, verify the directional flashlight cone, three-second statue deterioration, fatal contact, and empty-battery behavior.
 - Verify macOS signing/notarization and Windows antivirus behavior for the actual distributed builds.
 - Record the exact build version and supported operating systems in the Steam store setup.
 
