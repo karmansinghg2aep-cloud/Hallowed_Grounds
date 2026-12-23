@@ -2,31 +2,47 @@
 HALLOWED GROUNDS - visuals.py
 The ART of the game: animated backgrounds, characters and effects.
 
-IMPORTANT DESIGN RULE (added after a Mac showed a fully black screen):
-Every picture in this file is drawn STRAIGHT ONTO the room's picture, using only the plain
-drawing calls (pygame.draw.rect, circle, line, polygon...). Nothing here ever builds a
-separate small picture and pastes it in. That "build a separate picture, then paste it"
-style is exactly what broke on that Mac, so this file avoids it completely, even though a
-separate-picture is sometimes the more natural way to code an effect.
-
-When your friend's pixel-art sprites are ready, swap them in HERE without touching manor.py.
+Character art is authored as antialiased shapes with layered shadows, material highlights,
+and motion tied to each entity's state. Cached room textures and soft lights add depth; keep
+gameplay collision shapes independent of the decorative silhouettes.
 
 Put this file next to manor.py. What is inside:
     Particles          dust, sparkles, embers, debris
     Background         an animated background for each chapter style
     PlayerSprite        the player: idle breathing, walk cycle, squash and stretch, blinking
-    draw_monster        all four monsters, animated
+    draw_monster        the full mob and boss cast, animated
     draw_platform, draw_door, draw_key, draw_tape, draw_projectile
     menu_background, fade
 
 Try a picture show without the game:   python3 visuals.py
 """
 import math
+import os
 import random
+import sys
+from functools import lru_cache
 import pygame
+import pygame.gfxdraw
 
 W, H = 800, 500
 BEAM_SAFE_LANE = 128
+_ROOM_TEXTURES = {}
+BOSS_MODEL_KINDS = frozenset(("doorstalker", "beamer", "summoner", "guardian", "warden",
+                              "secret_boss", "guide_boss", "porter", "laundress", "stoker", "index_boss", "original"))
+
+
+def room_material_texture(material):
+    """Load and cache the baked material art, if this build includes it."""
+    if material not in _ROOM_TEXTURES:
+        resource_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        path = os.path.join(resource_dir, "assets", "room_textures", material + ".png")
+        try:
+            texture = pygame.image.load(path)
+            texture.set_alpha(144)
+            _ROOM_TEXTURES[material] = texture
+        except (pygame.error, OSError):
+            _ROOM_TEXTURES[material] = None
+    return _ROOM_TEXTURES[material]
 
 
 # ------------------------------------------------------------------
@@ -41,18 +57,69 @@ def clamp(v, lo, hi):
     return max(lo, min(hi, v))
 
 
+def _visual_phase(entity):
+    """Give a creature a stable animation offset; never derive gait from its moving x position."""
+    phase = getattr(entity, "_visual_phase", None)
+    if phase is None:
+        kind = str(getattr(entity, "kind", "entity"))
+        name_seed = sum((index + 1) * ord(char) for index, char in enumerate(kind))
+        x_seed = int(round(float(getattr(entity, "x", 0.0)) * 13))
+        y_seed = int(round(float(getattr(entity, "y", 0.0)) * 7))
+        phase = ((name_seed + x_seed + y_seed) % 997) / 997.0 * math.tau
+        entity._visual_phase = phase
+    return phase
+
+
+@lru_cache(maxsize=48)
+def _soft_glow_sprite(radius, color, steps):
+    """Cache a high-resolution, translucent radial glow for painterly light falloff."""
+    scale = 3
+    extent = max(1, int(radius))
+    diameter = extent * 2
+    large = pygame.Surface((diameter * scale, diameter * scale), pygame.SRCALPHA, 32)
+    center = (diameter * scale // 2, diameter * scale // 2)
+    bands = max(16, int(steps) * 6)
+    for i in range(bands, 0, -1):
+        t = i / bands
+        alpha = int(2 + (1 - t) ** 1.7 * 52)
+        pygame.draw.circle(large, (*color, alpha), center, max(1, int(extent * scale * t)))
+    return pygame.transform.smoothscale(large, (diameter, diameter))
+
+
 def add_glow(surface, x, y, radius, color, steps=5):
-    """A soft-looking light, made of a few solid circles getting brighter toward the middle.
-    Drawn straight onto the picture (no separate picture involved)."""
+    """Draw a cached soft-edged glow instead of hard concentric color bands."""
     x, y, radius = int(x), int(y), int(radius)
     if radius <= 0:
         return
-    for i in range(steps, 0, -1):
-        r = radius * i // steps
-        if r <= 0:
-            continue
-        t = 1 - i / steps
-        pygame.draw.circle(surface, mix((0, 0, 0), color, 0.35 + 0.65 * t), (x, y), r)
+    glow = _soft_glow_sprite(radius, tuple(color[:3]), int(steps))
+    surface.blit(glow, (x - radius, y - radius))
+
+
+def smooth_polygon(surface, color, points, width=0):
+    """Draw anti-aliased vector contours while retaining the game's authored shapes."""
+    pts = [(int(round(x)), int(round(y))) for x, y in points]
+    if len(pts) < 3:
+        return
+    if width:
+        pygame.draw.polygon(surface, color, pts, width)
+    else:
+        pygame.gfxdraw.filled_polygon(surface, pts, color)
+    pygame.gfxdraw.aapolygon(surface, pts, color)
+
+
+def smooth_ellipse(surface, color, rect, width=0):
+    """Draw a softly antialiased ellipse for faces, eyes, lamps, and rounded forms."""
+    r = pygame.Rect(rect)
+    if r.w <= 0 or r.h <= 0:
+        return
+    if width:
+        pygame.draw.ellipse(surface, color, r, width)
+        pygame.gfxdraw.aaellipse(surface, r.centerx, r.centery, r.w // 2, r.h // 2, color)
+    else:
+        pygame.gfxdraw.filled_ellipse(surface, r.centerx, r.centery,
+                                       max(1, r.w // 2), max(1, r.h // 2), color)
+        pygame.gfxdraw.aaellipse(surface, r.centerx, r.centery,
+                                 max(1, r.w // 2), max(1, r.h // 2), color)
 
 
 def flame(surface, x, y, frame, seed=0.0, scale=1.0, color=(255, 170, 60)):
@@ -65,8 +132,8 @@ def flame(surface, x, y, frame, seed=0.0, scale=1.0, color=(255, 170, 60)):
     pygame.draw.ellipse(surface, (255, 235, 150), (x - w / 4, y - h * 0.7, w / 2, h * 0.6))
 
 
-def h_gradient(surface, top, bottom, y0, y1, bands=24):
-    """A vertical gradient made of solid horizontal bands (direct rectangles, no alpha)."""
+def h_gradient(surface, top, bottom, y0, y1, bands=500):
+    """A smooth vertical gradient, without visible horizontal color banding."""
     step = max(1, (y1 - y0) // bands)
     y = y0
     while y < y1:
@@ -122,18 +189,34 @@ class Background:
     the room, fresh each time -- nothing is pre-painted onto a separate picture.
     """
 
-    def __init__(self, chapter, chap_no, room_index, room_pos, chapter_len):
+    def __init__(self, chapter, chap_no, room_index, room_pos, chapter_len, room=None, world_x=0):
         self.chapter = chapter
         self.chap_no = chap_no
         self.room_index = room_index
+        self.room = room or {}
+        self.world_x = int(world_x)
         self.style = chapter.get("style", "")
+        self.material = self.room.get("material", {
+            "moonlit": "wood", "cobweb": "plaster", "torchlit": "wood",
+            "roots": "plaster", "tiles": "wood",
+        }.get(self.style, "plaster"))
         self.sky = tuple(chapter.get("sky", (20, 20, 30)))
         self.accent = tuple(chapter.get("accent", (120, 120, 120)))
+        self.camera_x = 0.0
         self.progress = room_pos / max(1, chapter_len - 1)          # 0 at the start of a tape, 1 at its end
         self.rng = random.Random(room_index * 7919 + 13)
+        texture_rng = random.Random(room_index * 104729 + 37)
+        # Texture marks are generated once per room, so walls do not shimmer or
+        # rearrange themselves while the player moves.
+        self.texture_marks = [(texture_rng.randrange(18, W - 18), texture_rng.randrange(78, 448),
+                               texture_rng.randrange(2, 9), texture_rng.randrange(1, 4))
+                              for _ in range(92)]
+        self.surface_scuffs = [(texture_rng.randrange(24, W - 24), texture_rng.randrange(88, 438),
+                                texture_rng.randrange(10, 38), texture_rng.randrange(5, 17))
+                               for _ in range(7)]
         self.motes = [[self.rng.uniform(0, W), self.rng.uniform(0, 450), self.rng.uniform(0.1, 0.5),
                        self.rng.uniform(0, 6.28), 1] for _ in range(20)]
-        getattr(self, "_layout_" + self.style, self._layout_plain)()
+        self._layout_mansion()
 
     # ---------- shared ----------
     def _layout_plain(self):
@@ -143,18 +226,126 @@ class Background:
         return mix(self.sky, (255, 255, 255), 0.35)
 
     # ---------- Tape 1: the west wing (moonlit) ----------
-    def _layout_moonlit(self):
+    def _layout_mansion(self):
         rng = self.rng
         self.stars = [(rng.randint(0, W), rng.randint(95, 205), rng.uniform(0, 6.28)) for _ in range(24)]
-        self.tall_windows = [74, 354, 634]
-        self.portraits = [(246, 126), (522, 114)]
-        self.cameras = [(744, 38)]
+        self.tall_windows = [base + rng.choice((-18, 0, 16)) for base in (74, 354, 634)]
+        self.portraits = [(rng.randint(220, 270), rng.randint(112, 132)),
+                          (rng.randint(488, 548), rng.randint(104, 126))]
+        self.cameras = [(rng.randint(718, 772), 38)]
+        self.wall_stains = [(rng.randint(30, W - 30), rng.randint(88, 300),
+                             rng.randint(22, 58), rng.randint(13, 33),
+                             rng.uniform(0, math.tau)) for _ in range(11)]
+        self.wall_cracks = []
+        for _ in range(8):
+            x, y = rng.randint(36, W - 36), rng.randint(108, 300)
+            pts = [(x, y)]
+            for _ in range(rng.randint(3, 6)):
+                x += rng.randint(-8, 8)
+                y += rng.randint(5, 15)
+                pts.append((x, y))
+            self.wall_cracks.append(pts)
 
-    def _draw_moonlit(self, surface, frame):
-        # Interior of the mansion; wooded grounds appear only through the windows.
-        wall = mix(self.sky, (82, 68, 68), 0.26)
+    def _draw_mansion(self, surface, frame):
+        # One mansion across the whole floor; later tapes show the same rooms
+        # progressively damaged, watched, and overgrown rather than new biomes.
+        decay = self.chap_no / 4
+        wall = mix(self.sky, (82, 68, 68), 0.26 - 0.08 * decay)
         surface.fill(wall)
-        h_gradient(surface, mix(wall, (0, 0, 0), 0.12), mix(wall, (22, 17, 20), 0.42), 0, 318)
+        h_gradient(surface, mix(wall, (0, 0, 0), 0.12), mix(wall, (22, 17, 20), 0.42 + 0.12 * decay), 0, 318)
+        self._draw_depth_planes(surface, frame)
+        self._draw_material_texture(surface)
+        for sx, sy, sw, sh, phase in self.wall_stains:
+            stain_points = []
+            for step in range(12):
+                angle = math.tau * step / 12
+                roughness = 0.78 + 0.18 * math.sin(angle * 3 + phase) + 0.08 * math.sin(angle * 5)
+                stain_points.append((sx + int(math.cos(angle) * sw * roughness),
+                                     sy + int(math.sin(angle) * sh * roughness)))
+            stain = mix(wall, (13, 10, 13), 0.07)
+            pygame.draw.lines(surface, stain, True, stain_points, 1)
+            if sy + sh < 315 and (sx + int(phase * 9)) % 2 == 0:
+                for drip in (-8, 0, 9):
+                    dx = sx + drip
+                    pygame.draw.lines(surface, mix(stain, (5, 4, 6), 0.08), False,
+                                      [(dx, sy + sh // 2), (dx + 2, sy + sh + 4),
+                                       (dx + 1, min(316, sy + sh + 12))], 1)
+        # Faded wallpaper motifs and cracks make the walls feel aged rather
+        # than like clean, flat panels. Their contrast remains low behind play.
+        motif = mix(wall, (130, 95, 79), 0.12)
+        for x in range(27, W, 64):
+            for y in (132, 220, 292):
+                pygame.draw.line(surface, motif, (x - 6, y), (x, y - 9), 1)
+                pygame.draw.line(surface, motif, (x, y - 9), (x + 6, y), 1)
+                pygame.draw.line(surface, motif, (x + 6, y), (x, y + 9), 1)
+                pygame.draw.line(surface, motif, (x, y + 9), (x - 6, y), 1)
+                pygame.draw.circle(surface, mix(motif, wall, 0.28), (x, y), 2, 1)
+        crack_col = mix(wall, (10, 8, 10), 0.38)
+        for pts in self.wall_cracks:
+            if self.chap_no >= 1:
+                pygame.draw.lines(surface, crack_col, False, pts, 1)
+                if self.chap_no >= 3 and len(pts) > 3:
+                    branch = pts[2]
+                    pygame.draw.lines(surface, crack_col, False,
+                                      [branch, (branch[0] + 5, branch[1] + 8),
+                                       (branch[0] + 3, branch[1] + 15)], 1)
+        if self.chap_no >= 5:
+            # The second floor is inside the same mansion, below its public rooms:
+            # service corridors replace the windows and family portraits.
+            pygame.draw.rect(surface, (31, 27, 27), (0, 322, W, 138))
+            pygame.draw.line(surface, (101, 75, 58), (0, 318), (W, 318), 4)
+            for x in range(18, W, 54):
+                pygame.draw.line(surface, (43, 35, 34), (x, 338), (x, 458), 2)
+            for x in range(35, W, 150):
+                pygame.draw.rect(surface, (15, 15, 17), (x, 74, 112, 214), 2)
+            if self.style == "service":
+                for y in (105, 126, 147):
+                    pygame.draw.line(surface, (75, 65, 57), (0, y), (W, y), 6)
+                    pygame.draw.line(surface, (126, 101, 73), (0, y - 2), (W, y - 2), 1)
+                for x in (165, 500, 710):
+                    pygame.draw.circle(surface, (105, 85, 65), (x, 147), 11, 2)
+                    pygame.draw.line(surface, (132, 101, 69), (x, 147), (x + 10, 140), 2)
+            elif self.style == "laundry":
+                for x in range(70, W, 230):
+                    pygame.draw.line(surface, (91, 72, 62), (x, 83), (x + 120, 83), 2)
+                    for dx in (18, 60, 102):
+                        sheet = [(x + dx - 18, 86), (x + dx + 18, 86),
+                                 (x + dx + 15, 260), (x + dx - 12, 251)]
+                        pygame.draw.polygon(surface, (67, 59, 58), sheet)
+                        pygame.draw.line(surface, (118, 99, 89), sheet[0], sheet[3], 1)
+            elif self.style == "boiler":
+                for x in (118, 286, 514, 686):
+                    pygame.draw.rect(surface, (44, 39, 35), (x, 115, 58, 170), border_radius=16)
+                    pygame.draw.rect(surface, (126, 87, 56), (x, 115, 58, 170), 2, border_radius=16)
+                    pygame.draw.circle(surface, (140, 83, 48), (x + 29, 156), 12, 2)
+                    pygame.draw.line(surface, (153, 104, 64), (x + 29, 156), (x + 35, 149), 2)
+                pygame.draw.line(surface, (111, 72, 49), (0, 296), (W, 296), 8)
+            elif self.style == "records":
+                for x in range(54, W, 164):
+                    pygame.draw.rect(surface, (34, 35, 37), (x, 105, 88, 190))
+                    pygame.draw.rect(surface, (111, 91, 68), (x, 105, 88, 190), 2)
+                    for y in range(124, 280, 25):
+                        pygame.draw.line(surface, (97, 85, 69), (x + 8, y), (x + 80, y), 1)
+                        pygame.draw.rect(surface, (124, 102, 76), (x + 35, y + 6, 18, 3))
+            else:
+                for x in range(45, W, 110):
+                    pygame.draw.line(surface, (98, 67, 58), (x, 90), (x + 18, 309), 2)
+                    pygame.draw.line(surface, (98, 67, 58), (x + 18, 309), (x + 2, 318), 2)
+            for x in (190, 610):
+                pygame.draw.rect(surface, (18, 17, 17), (x - 15, 48, 30, 12))
+                pygame.draw.rect(surface, (152, 120, 79), (x - 11, 59, 22, 2))
+            return
+        if self.chap_no >= 4:
+            # A torn patch exposes the old lath beneath the family's wallpaper.
+            patch = [(500, 270), (511, 251), (532, 257), (547, 246),
+                     (564, 271), (552, 289), (559, 308), (526, 314),
+                     (509, 301), (494, 292)]
+            exposed = mix(wall, (16, 12, 12), 0.44)
+            pygame.draw.polygon(surface, exposed, patch)
+            pygame.draw.lines(surface, mix(wall, (119, 77, 54), 0.24), True, patch, 2)
+            for y in (269, 278, 287, 296, 305):
+                pygame.draw.line(surface, mix(exposed, (118, 77, 54), 0.24),
+                                 (505, y), (551, y - 5), 1)
         pygame.draw.rect(surface, (34, 28, 30), (0, 322, W, 138))
         pygame.draw.line(surface, (102, 76, 65), (0, 318), (W, 318), 4)
         pygame.draw.line(surface, (18, 16, 20), (0, 329), (W, 329), 2)
@@ -169,19 +360,57 @@ class Background:
                 t = (yy - inner.y) / inner.h
                 pygame.draw.rect(surface, mix((13, 22, 37), (22, 31, 39), t),
                                  (inner.x, yy, inner.w, min(12, inner.bottom - yy)))
-            for tree_x in range(inner.x + 9, inner.right - 7, 14):
-                height = 42 + ((tree_x * 7 + i * 13) % 46)
-                base_y = inner.bottom - 4
-                tree_col = (20, 29, 39) if tree_x % 2 else (12, 19, 27)
-                pygame.draw.polygon(surface, tree_col, [(tree_x - 8, base_y), (tree_x, base_y - height), (tree_x + 8, base_y)])
-                if tree_x % 3 == 0:
-                    pygame.draw.polygon(surface, mix(tree_col, (0, 0, 0), 0.22),
-                                        [(tree_x - 12, base_y), (tree_x, base_y - height * 0.66), (tree_x + 12, base_y)])
+            # Forest silhouettes sit behind the glass and drift at a slower rate
+            # than the room, creating depth while the window frame stays fixed.
+            old_clip = surface.get_clip()
+            surface.set_clip(old_clip.clip(inner))
+            drift = int(self.camera_x * 0.10) % 34
+            for layer, spacing in ((0, 19), (1, 14)):
+                for tree_x in range(inner.x - 35 - drift + layer * 7,
+                                    inner.right + 35, spacing):
+                    seed_x = tree_x + drift
+                    height = 45 + ((seed_x * 7 + i * 13 + layer * 17) % 53)
+                    base_y = inner.bottom - 4
+                    tree_col = (17, 25, 35) if layer == 0 else (10, 17, 26)
+                    half_width = 8 if layer == 0 else 11
+                    pygame.draw.polygon(surface, tree_col,
+                                        [(tree_x - half_width, base_y),
+                                         (tree_x, base_y - height),
+                                         (tree_x + half_width, base_y)])
+                    if layer == 1:
+                        trunk_col = mix(tree_col, (41, 48, 54), 0.24)
+                        pygame.draw.line(surface, trunk_col, (tree_x, base_y - height + 12),
+                                         (tree_x, base_y), 1)
+            # The low, distant tree line makes the grounds feel enclosed.
+            pygame.draw.polygon(surface, (8, 14, 21),
+                                [(inner.x, inner.bottom - 10), (inner.x + 18, inner.bottom - 29),
+                                 (inner.x + 34, inner.bottom - 13), (inner.x + 53, inner.bottom - 35),
+                                 (inner.right, inner.bottom - 8), (inner.right, inner.bottom),
+                                 (inner.x, inner.bottom)])
+            surface.set_clip(old_clip)
             # Rain is visible only against the dark glass.
             for drop in range(9):
                 rx = inner.x + 4 + ((drop * 19 + frame * (1 + drop % 2)) % (inner.w - 8))
                 ry = inner.y + ((drop * 31 + frame * (2 + drop % 3)) % (inner.h - 12))
                 pygame.draw.line(surface, (49, 65, 78), (rx, ry), (rx - 1, ry + 6), 1)
+            if self.chap_no >= 2 and i == 1:
+                # One window has been boarded from inside; the house remains
+                # recognizable even as the recordings get less reliable.
+                board = mix(wall, (91, 57, 43), 0.34)
+                for offset in (-24, 0, 25):
+                    pygame.draw.line(surface, board, (inner.x + 5, inner.y + 72 + offset),
+                                     (inner.right - 5, inner.y + 43 + offset), 5)
+                    pygame.draw.line(surface, mix(board, (0, 0, 0), 0.38),
+                                     (inner.x + 5, inner.y + 74 + offset),
+                                     (inner.right - 5, inner.y + 45 + offset), 1)
+            if self.chap_no >= 3 and i == 2:
+                # Roots breach the window frame rather than replacing the room.
+                root_col = mix(wall, (93, 65, 48), 0.38)
+                for root_offset in (-16, 12):
+                    root_x = inner.x + 3 + root_offset
+                    pygame.draw.lines(surface, root_col, False,
+                                      [(root_x, inner.y + 18), (root_x + 7, inner.y + 55),
+                                       (root_x - 2, inner.y + 92), (root_x + 10, inner.bottom - 5)], 2)
             if i == 2:
                 mx, my = inner.right - 18, inner.y + 31
                 pygame.draw.circle(surface, (139, 145, 151), (mx, my), 12)
@@ -190,6 +419,29 @@ class Background:
                 if inner.x + 2 < x < inner.right - 2 and inner.y + 2 < y < inner.y + 55:
                     c = 116 + int(48 * math.sin(frame * 0.035 + ph))
                     surface.fill((c, c, c), (x, y, 1, 1))
+            # Heavy old-house drapes soften the windows. Later sections have
+            # split hems and exposed lining, but the mansion silhouette stays.
+            cloth = (37, 20, 25) if self.chap_no < 3 else (30, 19, 22)
+            lining = mix(cloth, (116, 76, 61), 0.18)
+            for side in (-1, 1):
+                if side < 0:
+                    curtain = [(inner.x + 1, inner.y), (inner.x + 19, inner.y + 2),
+                               (inner.x + 15, inner.y + 70), (inner.x + 21, inner.bottom - 5),
+                               (inner.x + 1, inner.bottom)]
+                    folds = (inner.x + 6, inner.x + 13, inner.x + 17)
+                else:
+                    curtain = [(inner.right - 19, inner.y + 2), (inner.right - 1, inner.y),
+                               (inner.right - 1, inner.bottom), (inner.right - 20, inner.bottom - 5),
+                               (inner.right - 15, inner.y + 70)]
+                    folds = (inner.right - 6, inner.right - 13, inner.right - 17)
+                if self.chap_no >= 3:
+                    curtain.insert(-1, (curtain[-2][0] + side * 5, inner.bottom - 12))
+                pygame.draw.polygon(surface, cloth, curtain)
+                pygame.draw.lines(surface, lining, False, curtain, 1)
+                for fold_x in folds:
+                    pygame.draw.line(surface, mix(cloth, (7, 7, 9), 0.18),
+                                     (fold_x, inner.y + 8),
+                                     (fold_x + side, inner.bottom - 10), 1)
             arch = [(outer.x, outer.y + 24), (outer.x + 12, outer.y + 6),
                     (outer.centerx, outer.y - 5), (outer.right - 12, outer.y + 6),
                     (outer.right, outer.y + 24), (outer.right, outer.bottom), (outer.x, outer.bottom)]
@@ -210,7 +462,9 @@ class Background:
                 pygame.draw.ellipse(surface, (152, 114, 70), (lx - 3, ly - 8, 6, 11))
             else:
                 pygame.draw.ellipse(surface, (43, 36, 33), (lx - 3, ly - 8, 6, 11))
-        for fx, fy in self.portraits:
+        for portrait_index, (fx, fy) in enumerate(self.portraits):
+            if self.chap_no >= 4 and portrait_index == 1:
+                continue
             frame_rect = pygame.Rect(fx, fy, 42, 64)
             pygame.draw.rect(surface, (34, 25, 25), frame_rect.inflate(6, 6))
             pygame.draw.rect(surface, (112, 80, 58), frame_rect, 3)
@@ -220,6 +474,24 @@ class Background:
             if (frame // 130 + fx) % 9 == 0:
                 pygame.draw.line(surface, (111, 49, 44), (fx + 17, fy + 21), (fx + 24, fy + 21), 1)
             pygame.draw.line(surface, (75, 63, 58), (fx + 4, fy + 9), (fx + 10, fy + 4), 1)
+        if self.chap_no >= 4:
+            # The last tape is still in the same hall. A television has been
+            # fitted over a family portrait and left tuned to the house feed.
+            tv_x, tv_y = 493, 111
+            pygame.draw.rect(surface, (16, 14, 16), (tv_x - 5, tv_y - 4, 59, 47), border_radius=5)
+            pygame.draw.rect(surface, (86, 65, 51), (tv_x - 2, tv_y - 1, 53, 40), 2, border_radius=4)
+            pygame.draw.rect(surface, (4, 9, 12), (tv_x + 3, tv_y + 3, 40, 30), border_radius=7)
+            signal = (46, 68, 73) if frame % 90 < 75 else (92, 41, 39)
+            pygame.draw.lines(surface, signal, False,
+                              [(tv_x + 5, tv_y + 25), (tv_x + 13, tv_y + 18),
+                               (tv_x + 20, tv_y + 26), (tv_x + 29, tv_y + 12),
+                               (tv_x + 39, tv_y + 20)], 1)
+            pygame.draw.circle(surface, (150, 38, 37) if frame % 40 < 22 else (45, 26, 25),
+                               (tv_x + 47, tv_y + 31), 2)
+            pygame.draw.line(surface, (65, 50, 43), (tv_x + 12, tv_y + 43),
+                             (tv_x + 8, tv_y + 48), 2)
+            pygame.draw.line(surface, (65, 50, 43), (tv_x + 39, tv_y + 43),
+                             (tv_x + 43, tv_y + 48), 2)
         # One small security camera is tucked into the ceiling trim.
         for i, (cx, cy) in enumerate(self.cameras):
             pygame.draw.rect(surface, (39, 35, 37), (cx - 10, cy - 3, 20, 9), border_radius=3)
@@ -227,215 +499,105 @@ class Background:
             blink = (frame // 24 + i) % 4 == 0
             pygame.draw.circle(surface, (173, 37, 38) if blink else (49, 25, 27), (cx + 7, cy + 2), 2)
 
-    # ---------- Tape 2: the old hallways (cobweb) ----------
-    def _layout_cobweb(self):
-        rng = self.rng
-        self.stripe_x = list(range(0, W + 20, 30))
-        self.doors = [rng.randint(60, 140), rng.randint(360, 440), rng.randint(600, 690)]
-        self.pictures = [(rng.randint(30, 720), rng.randint(60, 170), rng.randint(-4, 4)) for _ in range(3)]
-        self.torches = [(150, 250), (650, 250)]
-        self.spider = [rng.randint(120, 680), 0.0, 1]
-        self.cameras = [rng.randint(35, 765) for _ in range(3)]
+    def _draw_material_texture(self, surface):
+        """Lay baked, tiled surface art beneath the room's architectural details."""
+        texture = room_material_texture(self.material)
+        if texture is not None:
+            old_clip = surface.get_clip()
+            surface.set_clip(old_clip.clip(pygame.Rect(0, 62, W, H - 62)))
+            for y in range(62, H, texture.get_height()):
+                for x in range(0, W, texture.get_width()):
+                    surface.blit(texture, (x, y))
+            surface.set_clip(old_clip)
+            return
 
-    def _draw_cobweb(self, surface, frame):
-        surface.fill(mix(self.sky, self.accent, 0.10))
-        for x in self.stripe_x:
-            pygame.draw.rect(surface, mix(self.sky, self.accent, 0.24), (x, 0, 14, 370))
-        pygame.draw.rect(surface, mix(self.sky, (0, 0, 0), 0.30), (0, 370, W, 90))
-        for x in range(0, W, 64):
-            pygame.draw.rect(surface, mix(self.sky, self.accent, 0.20), (x + 6, 380, 52, 66), 1)
-        pygame.draw.rect(surface, mix(self.sky, self.accent, 0.35), (0, 366, W, 5))
-        for dx in self.doors:
-            door = pygame.Rect(dx, 235, 70, 135)
-            pygame.draw.rect(surface, mix(self.sky, (0, 0, 0), 0.5), door.inflate(10, 6))
-            pygame.draw.rect(surface, mix(self.sky, (0, 0, 0), 0.35), door)
-            pygame.draw.rect(surface, mix(self.sky, self.accent, 0.3), door.inflate(-22, -30), 1)
-            pygame.draw.circle(surface, (110, 95, 60), (door.right - 10, door.centery), 3)
-            pygame.draw.rect(surface, (74, 67, 65), (dx + 22, 217, 28, 12))
-            pygame.draw.line(surface, (165, 150, 128), (dx + 25, 220), (dx + 46, 220), 1)
-            pygame.draw.line(surface, (165, 150, 128), (dx + 25, 225), (dx + 42, 225), 1)
-        for fx, fy, tilt in self.pictures:
-            pts = [(fx, fy + tilt), (fx + 40, fy), (fx + 40, fy + 50), (fx, fy + 50 + tilt)]
-            pygame.draw.polygon(surface, (70, 52, 42), pts)
-            pygame.draw.polygon(surface, (14, 12, 16), [(fx + 4, fy + 4 + tilt), (fx + 36, fy + 4), (fx + 36, fy + 46), (fx + 4, fy + 46 + tilt)])
-        web = mix(self.sky, (200, 200, 215), 0.30)
-        for corner_x, sign in ((0, 1), (W, -1)):
-            angles = range(0, 91, 18)
-            for radius in (40, 80, 120, 170):
-                pts = [(corner_x + sign * radius * math.cos(math.radians(a)), radius * math.sin(math.radians(a))) for a in angles]
-                pygame.draw.lines(surface, web, False, pts, 1)
-            for a in angles:
-                pygame.draw.line(surface, web, (corner_x, 0), (corner_x + sign * 170 * math.cos(math.radians(a)), 170 * math.sin(math.radians(a))), 1)
-        for sx, sy in self.torches:
-            pygame.draw.rect(surface, (28, 27, 32), (sx - 15, sy - 8, 30, 34), border_radius=4)
-            pygame.draw.rect(surface, (92, 83, 76), (sx - 12, sy - 5, 24, 28), 2, border_radius=3)
-            on = (frame // 5 + sx) % 47 > 4
-            pygame.draw.rect(surface, (154, 136, 111) if on else (38, 35, 38), (sx - 7, sy, 14, 18))
-        # A broken fluorescent panel and ceiling-mounted cameras replace the fantasy chandelier.
-        cx = 400 + math.sin(frame * 0.02) * 10
-        pygame.draw.rect(surface, (48, 46, 52), (cx - 80, 22, 160, 17), border_radius=3)
-        lamp_col = (149, 158, 151) if frame % 93 > 3 else (30, 33, 34)
-        pygame.draw.rect(surface, lamp_col, (cx - 72, 26, 144, 5))
-        pygame.draw.rect(surface, (80, 76, 75), (cx - 80, 22, 160, 17), 2, border_radius=3)
-        for cam_x in self.cameras:
-            pygame.draw.line(surface, (38, 36, 41), (cam_x, 0), (cam_x, 26), 2)
-            pygame.draw.rect(surface, (50, 48, 52), (cam_x - 9, 22, 18, 10), border_radius=3)
-            pygame.draw.circle(surface, (185, 35, 36) if frame % 36 < 19 else (44, 24, 27), (cam_x, 30), 2)
-        sp = self.spider
-        sp[1] += 0.35 * sp[2]
-        if sp[1] > 130:
-            sp[2] = -1
-        if sp[1] < 2:
-            sp[2] = 1
-        pygame.draw.line(surface, (110, 110, 120), (sp[0], 0), (sp[0], sp[1]), 1)
-        pygame.draw.circle(surface, (20, 18, 22), (int(sp[0]), int(sp[1])), 3)
+        # If a texture file is missing, retain the lighter vector wear as a fallback.
+        if self.material == "wood":
+            seam = mix(self.sky, (96, 65, 45), 0.38)
+            highlight = mix(self.sky, (151, 111, 76), 0.20)
+            offset = (self.room_index * 29) % 38
+            for x in range(offset, W, 92):
+                pygame.draw.line(surface, seam, (x, 66), (x, 316), 2)
+                pygame.draw.line(surface, highlight, (x + 3, 68), (x + 3, 314), 1)
+            for x, y, length, _ in self.texture_marks:
+                if y < 316 and (x + self.room_index) % 3:
+                    pygame.draw.line(surface, seam, (x, y), (min(W - 2, x + length * 2), y + 1), 1)
+        elif self.material == "stone":
+            mortar = mix(self.sky, (138, 122, 108), 0.18)
+            for row, y in enumerate(range(94, 320, 38)):
+                shift = 28 if row % 2 else 0
+                pygame.draw.line(surface, mortar, (0, y), (W, y), 1)
+                for x in range(-shift, W, 76):
+                    pygame.draw.line(surface, mortar, (x, y - 38), (x, y), 1)
+            for x, y, width, height in self.surface_scuffs:
+                if y < 315:
+                    pygame.draw.line(surface, mix(self.sky, (0, 0, 0), 0.16),
+                                     (x, y), (x + width, y + height), 1)
+        elif self.material == "tile":
+            worn = mix(self.sky, (163, 168, 174), 0.20)
+            for x, y, width, height in self.surface_scuffs:
+                pygame.draw.line(surface, worn, (x, y), (x + width, y + height), 1)
+                pygame.draw.line(surface, mix(self.sky, (0, 0, 0), 0.18),
+                                 (x + 3, y + height), (x + width - 2, y + 2), 1)
+        elif self.material == "earth":
+            root_col = mix(self.sky, self.accent, 0.28)
+            for x, y, length, _ in self.texture_marks[::4]:
+                if y < 330:
+                    bend = (x + self.room_index * 7) % 13 - 6
+                    pygame.draw.lines(surface, root_col, False,
+                                      [(x, y), (x + bend, y + 8), (x + bend - 3, y + length)], 1)
+        else:  # painted plaster: water stains, hairline cracks, and flaked paint
+            stain = mix(self.sky, (103, 88, 78), 0.18)
+            flake = mix(self.sky, (170, 160, 145), 0.12)
+            for x, y, width, height in self.surface_scuffs:
+                if y < 315:
+                    pygame.draw.ellipse(surface, stain, (x, y, max(5, width // 2), height), 1)
+                    pygame.draw.line(surface, stain, (x + width // 4, y + height),
+                                     (x + width // 4 + 1, min(318, y + height + 12)), 1)
+            for x, y, length, _ in self.texture_marks:
+                if y < 315 and (x + y + self.room_index) % 4 == 0:
+                    pygame.draw.line(surface, flake, (x, y), (x + length, y + length // 2), 1)
 
-    # ---------- Tape 3: the crypts (torchlit) ----------
-    def _layout_torchlit(self):
-        rng = self.rng
-        self.bricks = []
-        for row, y in enumerate(range(-6, H, 26)):
-            off = 28 if row % 2 else 0
-            for x in range(-off, W + 60, 56):
-                self.bricks.append((x, y, mix(self.sky, self.accent, rng.uniform(0.02, 0.20))))
-        self.arches = [150, 420, 690]
-        self.chains = [(rng.randint(60, 140), rng.randint(80, 190)), (rng.randint(270, 340), rng.randint(80, 190)),
-                       (rng.randint(500, 560), rng.randint(80, 190)), (rng.randint(700, 760), rng.randint(80, 190))]
-        self.torches = [(tx, 175) for tx in self.chapter.get("torch_x", [120, 680])]
-        self.wall_monitors = [(82, 245), (666, 260)]
-
-    def _draw_torchlit(self, surface, frame):
-        surface.fill(mix(self.sky, (0, 0, 0), 0.10))
-        for x, y, c in self.bricks:
-            pygame.draw.rect(surface, c, (x + 1, y + 1, 54, 24))
-        for ax in self.arches:
-            pygame.draw.rect(surface, mix(self.sky, (0, 0, 0), 0.5), (ax - 54, 130, 108, 330))
-            pygame.draw.ellipse(surface, mix(self.sky, (0, 0, 0), 0.5), (ax - 54, 76, 108, 108))
-        for cx, length in self.chains:
-            for y in range(0, length, 12):
-                pygame.draw.ellipse(surface, (90, 88, 96), (cx - 3, y, 6, 11), 2)
-        for tx, ty in self.torches:
-            pygame.draw.rect(surface, (45, 41, 40), (tx - 14, ty - 8, 28, 42), border_radius=4)
-            pygame.draw.rect(surface, (106, 90, 73), (tx - 10, ty - 3, 20, 31), 2, border_radius=3)
-            light_on = (frame // 4 + tx) % 39 > 3
-            pygame.draw.rect(surface, (172, 143, 102) if light_on else (40, 35, 33), (tx - 5, ty + 2, 10, 21))
-            if frame % 9 == 0:
-                self.motes.append([tx + random.uniform(-4, 4), ty - 20, random.uniform(0.6, 1.2), random.uniform(0, 6), 9])
-        for mx, my in self.wall_monitors:
-            pygame.draw.rect(surface, (35, 34, 39), (mx - 29, my - 21, 58, 42), border_radius=3)
-            pygame.draw.rect(surface, (8, 17, 18), (mx - 24, my - 16, 48, 32))
-            if frame % 120 < 96:
-                pygame.draw.lines(surface, (77, 114, 96), False, [(mx - 20, my + 8), (mx - 8, my - 9), (mx + 2, my + 6), (mx + 12, my - 5), (mx + 20, my + 1)], 1)
-            pygame.draw.circle(surface, (180, 35, 36) if frame % 42 < 22 else (45, 24, 27), (mx + 23, my - 15), 2)
-        drift = mix(self.sky, (150, 130, 150), 0.10)
-        for i in range(3):
-            mx = (frame * 0.3 + i * 300) % (W + 300) - 150
-            pygame.draw.ellipse(surface, drift, (mx, 350 + i * 30, 220, 40))
-
-    # ---------- Tape 4: the buried wing (roots) ----------
-    def _layout_roots(self):
-        rng = self.rng
-        self.earth_rows = list(range(60, 460, 46))
-        self.specks = [(rng.randint(0, W), rng.randint(40, 450)) for _ in range(50)]
-        self.stalactites = [(x, rng.randint(30, 90)) for x in range(0, W + 20, rng.randint(52, 80))]
-        self.pillars = [(rng.randint(40, 740), rng.randint(90, 200)) for _ in range(3)]
-        self.roots = [(25 + i * 54, 70 + (i * 37) % 120, i) for i in range(15)]
-        self.orbs = [(rng.randint(40, 760), rng.randint(200, 420), rng.uniform(0, 6.28)) for _ in range(7)]
-        self.cameras = [(x, rng.randint(78, 170), rng.choice((-1, 1))) for x in (85, 270, 525, 720)]
-
-    def _draw_roots(self, surface, frame):
-        surface.fill(mix(self.sky, self.accent, 0.15))
-        for y in self.earth_rows:
-            pts = [(x, y + math.sin(x * 0.02 + y) * 8) for x in range(0, W + 60, 20)]
-            pygame.draw.lines(surface, mix(self.sky, self.accent, 0.25), False, pts, 2)
-        for x, y in self.specks:
-            pygame.draw.circle(surface, mix(self.sky, self.accent, 0.3), (x, y), 2)
-        for x, length in self.stalactites:
-            pygame.draw.polygon(surface, mix(self.sky, self.accent, 0.28), [(x - 15, 0), (x + 15, 0), (x, length)])
-        for px, ph in self.pillars:
-            pygame.draw.rect(surface, mix(self.sky, (0, 0, 0), 0.4), (px, 460 - ph, 34, ph))
-            pygame.draw.polygon(surface, mix(self.sky, (0, 0, 0), 0.4), [(px, 460 - ph), (px + 34, 460 - ph), (px + 26, 460 - ph - 10), (px + 8, 460 - ph - 5)])
-        col = mix(self.sky, self.accent, 0.55)
-        for x, length, i in self.roots:
-            pts = []
-            for k in range(7):
-                sway = math.sin(frame * 0.02 + i + k * 0.5) * 3 * k
-                pts.append((x + sway + ((i * 13 + k * 7) % 9 - 4), k * length / 6))
-            pygame.draw.lines(surface, col, False, pts, 3 if i % 2 else 2)
-            bx, by = pts[4]
-            pygame.draw.line(surface, col, (bx, by), (bx + 12 * (1 if i % 2 else -1), by + 14), 1)
-        for x, y, ph in self.orbs:
-            p = 0.5 + 0.5 * math.sin(frame * 0.03 + ph)
-            add_glow(surface, x, y + math.sin(frame * 0.015 + ph) * 6, int(20 + 6 * p), (int(16 * p + 5), int(60 * p + 16), int(50 * p + 16)))
-        for cx, cy, direction in self.cameras:
-            pygame.draw.rect(surface, (32, 29, 28), (cx - 9, cy - 5, 18, 12), border_radius=3)
-            pygame.draw.polygon(surface, (17, 16, 17), [(cx - 3, cy + 6), (cx + 3, cy + 6), (cx + 8 * direction, cy + 15)])
-            pygame.draw.circle(surface, (165, 42, 35) if frame % 52 < 28 else (55, 25, 24), (cx + direction * 6, cy), 2)
-        # Signal cables run through the roots as if the building grew around them.
-        for i, x in enumerate((165, 398, 635)):
-            sway = math.sin(frame * 0.025 + i) * 4
-            pygame.draw.lines(surface, (36, 31, 28), False, [(x, 0), (x + sway, 62), (x - 12, 110), (x + 8, 168)], 5)
-            pygame.draw.lines(surface, (102, 47, 37), False, [(x + 2, 0), (x + sway + 2, 62), (x - 10, 110), (x + 10, 168)], 1)
-        if self.progress >= 0.7:
-            monitor_line(surface, frame, self.sky, 0.35)
-        if frame % 26 == 0:
-            self.motes.append([random.uniform(0, W), 0, random.uniform(0.8, 1.6), 0, 9])
-
-    # ---------- Tape 5: the reckoning (tiles) ----------
-    def _layout_tiles(self):
-        pass
-
-    def _draw_tiles(self, surface, frame):
-        pr = self.progress
-        h_gradient(surface, mix(self.sky, (0, 0, 0), 0.15), mix(self.sky, (170, 180, 190), 0.10 + 0.22 * pr), 0, H)
-        tile = mix(self.sky, (200, 208, 215), 0.05 + 0.20 * pr)
-        for gx in range(0, W, 60):
-            pygame.draw.line(surface, tile, (gx, 90), (gx, H))
-        for gy in range(90, H, 60):
-            pygame.draw.line(surface, tile, (0, gy), (W, gy))
-        pygame.draw.rect(surface, mix(self.sky, (210, 218, 225), 0.12 + 0.25 * pr), (0, 90, W, 6))
-        win = pygame.Rect(590, 130, 130, 170)
-        pygame.draw.rect(surface, mix(self.sky, (230, 236, 240), 0.20 + 0.45 * pr), win)
-        pygame.draw.rect(surface, mix(self.sky, (210, 218, 225), 0.30), win.inflate(10, 10), 3)
-        pygame.draw.line(surface, mix(self.sky, (210, 218, 225), 0.30), (win.centerx, win.y), (win.centerx, win.bottom), 2)
-        for k in range(6):
-            x0 = 40 + k * 22
-            pygame.draw.polygon(surface, mix(self.sky, (170, 180, 190), 0.18 + 0.20 * pr), [(x0, 96), (x0 + 22, 96), (x0 + 14 + (k % 2) * 6, 380), (x0 - 4, 380)])
-            pygame.draw.line(surface, mix(self.sky, (0, 0, 0), 0.4), (x0 + 11, 96), (x0 + 8 + (k % 2) * 6, 380), 1)
-        pygame.draw.line(surface, (150, 155, 165), (30, 94), (190, 94), 3)
-        for k in range(3):
-            flick = 0.55 if (frame // 5 + k * 7) % 41 == 0 else 1.0
-            pygame.draw.rect(surface, (150, 155, 165), (150 + k * 220, 8, 130, 16), border_radius=3)
-            add_glow(surface, 215 + k * 220, 36, 80, (int(40 * flick + 18 * pr), int(46 * flick + 18 * pr), int(52 * flick + 20 * pr)))
-        # One-way glass looks into the room the subject is trying to remember.
-        glass = pygame.Rect(520, 145, 190, 150)
-        pygame.draw.rect(surface, mix(self.sky, (115, 126, 137), 0.22), glass)
-        pygame.draw.rect(surface, (10, 12, 16), glass, 4)
-        pygame.draw.line(surface, (63, 72, 80), (glass.centerx, glass.y), (glass.centerx, glass.bottom), 2)
-        bed_y = 258 + int(math.sin(frame * 0.018) * 1)
-        pygame.draw.rect(surface, (45, 48, 53), (565, bed_y, 105, 10))
-        pygame.draw.rect(surface, (95, 99, 103), (572, bed_y - 12, 32, 12), border_radius=4)
-        pygame.draw.line(surface, (37, 39, 44), (575, bed_y + 10), (575, bed_y + 27), 3)
-        pygame.draw.line(surface, (37, 39, 44), (659, bed_y + 10), (659, bed_y + 27), 3)
-        # A camera watches the bed; its feed has a red tally light.
-        pygame.draw.line(surface, (25, 27, 32), (748, 0), (721, 82), 3)
-        pygame.draw.rect(surface, (45, 47, 52), (706, 78, 30, 13), border_radius=3)
-        pygame.draw.circle(surface, (190, 32, 34) if frame % 36 < 20 else (48, 25, 28), (710, 84), 2)
-        # A face resolves on this tile for one frame, then the wall loses it again.
-        if (frame // 110) % 7 == 3:
-            fx, fy = 278, 208
-            pygame.draw.ellipse(surface, (53, 55, 62), (fx - 13, fy - 18, 26, 38))
-            pygame.draw.line(surface, (150, 47, 45), (fx - 5, fy - 4), (fx - 2, fy - 4), 2)
-            pygame.draw.line(surface, (150, 47, 45), (fx + 3, fy - 4), (fx + 6, fy - 4), 2)
-        edge = int(clamp(pr * 60, 0, 60))
-        if edge > 0:
-            pygame.draw.rect(surface, mix(self.sky, (230, 235, 240), 0.5), (0, 0, edge, H))
-            pygame.draw.rect(surface, mix(self.sky, (230, 235, 240), 0.5), (W - edge, 0, edge, H))
-        monitor_line(surface, frame, self.sky, 0.35 + 0.5 * pr)
+    def _draw_depth_planes(self, surface, frame):
+        """Paint distant and mid-depth mansion forms with independent camera drift."""
+        wall = mix(self.sky, (82, 68, 68), 0.26 - 0.08 * (self.chap_no / 4))
+        far_edge = mix(wall, (8, 9, 15), 0.34)
+        far_inset = mix(wall, (24, 25, 33), 0.24)
+        mid_edge = mix(wall, (7, 7, 10), 0.50)
+        mid_inset = mix(wall, (27, 22, 25), 0.32)
+        room_seed = self.room_index % 100
+        for layer, spacing, factor, width, height, top, edge, inset in (
+                (0, 254, 0.22, 72, 170, 126, far_edge, far_inset),
+                (1, 332, 0.58, 116, 224, 86, mid_edge, mid_inset)):
+            phase = (room_seed * (37 + layer * 19)) % spacing
+            shift = self.camera_x * (1.0 - factor)
+            x0 = ((phase - self.world_x + shift) % spacing) - spacing
+            for left in range(int(x0), W + spacing, spacing):
+                pattern_index = round((left + self.world_x - shift - phase) / spacing)
+                width_jitter = ((room_seed + pattern_index * 7 + layer * 11) % 17) - 8
+                w = width + width_jitter
+                arch = pygame.Rect(left, top, w, height)
+                # A recessed opening, a curved crown, then a narrow reflected inner edge.
+                pygame.draw.rect(surface, edge, (arch.x, arch.y + 30, arch.w, arch.h - 30))
+                smooth_ellipse(surface, edge, (arch.x, arch.y, arch.w, 74))
+                inner = arch.inflate(-12, -12)
+                pygame.draw.rect(surface, inset, (inner.x, inner.y + 30, inner.w, inner.h - 30))
+                smooth_ellipse(surface, inset, (inner.x, inner.y, inner.w, 66))
+                highlight = mix(inset, self.accent, 0.10 if layer == 0 else 0.16)
+                pygame.draw.line(surface, highlight, (arch.x + 5, arch.y + 42),
+                                 (arch.x + 5, arch.bottom - 8), 1)
+                if layer == 1:
+                    # Subtle ribs and a broken transom add scale without cluttering play space.
+                    rib_x = arch.centerx + int(math.sin(frame * 0.012 + left) * 2)
+                    pygame.draw.line(surface, edge, (rib_x, arch.y + 44),
+                                     (rib_x, arch.bottom - 8), 2)
+                    pygame.draw.line(surface, edge, (arch.x + 10, arch.y + 76),
+                                     (arch.right - 10, arch.y + 73), 1)
 
     # ---------- drawing ----------
-    def draw(self, surface, frame, player_x=400, flicker_timer=0):
-        getattr(self, "_draw_" + self.style, lambda *a: None)(surface, frame)
+    def draw(self, surface, frame, player_x=400, flicker_timer=0, camera_x=0):
+        self.camera_x = camera_x
+        self._draw_mansion(surface, frame)
         self._draw_chandelier(surface, frame, flicker_timer)
         self._draw_recurring_portrait(surface, frame)
         self._draw_tape_wear(surface, frame)
@@ -580,34 +742,30 @@ def fade(surface, alpha):
 # platforms, doors, keys, tapes  (already direct draws; unchanged)
 # ------------------------------------------------------------------
 def draw_platform(surface, rect, chapter, frame=0):
-    style = chapter.get("style", "")
+    # Every floor-one platform belongs to the same house: dark, aged timber
+    # over plaster/stone. Chapter accents stay subtle so the route never
+    # changes into a different biome.
     accent = tuple(chapter.get("accent", (120, 120, 120)))
-    base = mix((55, 50, 62), accent, 0.30)
+    base = mix((58, 43, 38), accent, 0.12)
     big = rect.height >= 30
-    if style == "cobweb":
-        base = mix((70, 54, 44), accent, 0.15)
-    elif style == "roots":
-        base = mix((52, 40, 30), accent, 0.20)
-    elif style == "tiles":
-        base = mix((70, 76, 86), (200, 208, 215), 0.30)
     pygame.draw.rect(surface, base, rect)
-    dark = mix(base, (0, 0, 0), 0.35)
-    if style == "cobweb":
-        for y in range(rect.y + 6, rect.bottom - 2, 9):
-            pygame.draw.line(surface, dark, (rect.x + 2, y), (rect.right - 3, y), 1)
-    else:
-        step = 40 if big else 24
-        for x in range(rect.x + step, rect.right - 4, step):
-            pygame.draw.line(surface, dark, (x, rect.y + 3), (x, rect.bottom - 3), 1)
-        if big:
-            pygame.draw.line(surface, dark, (rect.x + 2, rect.y + 20), (rect.right - 3, rect.y + 20), 1)
-    pygame.draw.line(surface, mix(base, (255, 255, 255), 0.30), rect.topleft, rect.topright, 2)
+    dark = mix(base, (8, 7, 10), 0.58)
+    # Boards and fine grain read as old mansion flooring at every chapter.
+    step = 40 if big else 24
+    for x in range(rect.x + step, rect.right - 4, step):
+        pygame.draw.line(surface, dark, (x, rect.y + 3), (x, rect.bottom - 3), 1)
+    if big:
+        for y in range(rect.y + 13, rect.bottom - 5, 19):
+            pygame.draw.line(surface, mix(base, (15, 12, 12), 0.45),
+                             (rect.x + 3, y), (rect.right - 4, y), 1)
+    pygame.draw.line(surface, mix(base, (190, 164, 130), 0.28),
+                     rect.topleft, rect.topright, 2)
     pygame.draw.rect(surface, dark, rect, 1)
-    if style == "roots":
-        for x in range(rect.x + 4, rect.right - 6, 11):
-            pygame.draw.ellipse(surface, (54, 86, 50), (x, rect.y - 2, 9, 5))
-    elif style == "tiles" and not big:
-        pygame.draw.line(surface, (225, 232, 238), (rect.x + 2, rect.y + 2), (rect.right - 3, rect.y + 2), 1)
+    if rect.width > 75 and rect.height > 12:
+        # Small iron nail heads sell the aged interior construction without
+        # adding bright decorative clutter to the playable route.
+        for x in (rect.x + 7, rect.right - 8):
+            pygame.draw.circle(surface, (91, 77, 69), (x, rect.y + 5), 1)
 
 
 def draw_door(surface, rect, unlocked, frame, open_t=0.0):
@@ -706,7 +864,7 @@ def draw_projectile(surface, pr, frame):
 # the player -- drawn straight onto the room, no separate picture
 # ------------------------------------------------------------------
 class PlayerSprite:
-    """Draws the player and animates: breathing, walking, jump stretch, landing squash, blinking, hit flash."""
+    """The Recorder: a compact, hooded archivist with a grounded, readable motion cycle."""
 
     def __init__(self):
         self.squash = 0.0
@@ -731,12 +889,13 @@ class PlayerSprite:
         self.moving = bool(move) and on_ground
         self.running = self.moving and running
         if self.moving:
-            self.walk += 0.58 if self.running else 0.38
-            self.lean = facing * (2.4 if self.running else 0.8)
+            self.walk += 0.42 if self.running else 0.29
+            target_lean = facing * (2.4 if self.running else 0.8)
+            self.lean += (target_lean - self.lean) * 0.32
             if frame % 7 == 0:
                 particles.emit(feet_x - facing * 8, feet_y - 2, -facing * 0.4, -0.2, 14, 2.2, (140, 135, 150))
         else:
-            self.lean *= 0.72
+            self.lean *= 0.82
         self.in_air = not on_ground
         self.stretch = clamp(-vel_y / 40, -0.10, 0.16) if not on_ground else 0.0
         self.squash = max(0.0, self.squash - 0.11)
@@ -748,173 +907,220 @@ class PlayerSprite:
         self.prev_vy = vel_y
 
     def draw(self, surface, rect, facing, invincible, frame):
-        if invincible > 0 and (frame // 4) % 2 == 0:
-            return                                              # blink while invincible: skip this frame entirely
-        if not self.in_air:
-            pygame.draw.ellipse(surface, (18, 16, 24), (rect.centerx - 13, rect.bottom - 5, 26, 8))
-        sx = 1 + 0.24 * self.squash - 0.6 * self.stretch
-        sy = 1 - 0.24 * self.squash + self.stretch
-        cx = rect.centerx + round(self.lean)
-        base_y = rect.bottom - 4 * sy
-        h = 46 * sy
-        coat = (93, 25, 29) if self.hurt else (39, 41, 48)
-        coat_edge = (150, 48, 48) if self.hurt else (79, 79, 86)
-        face_color = (175, 170, 166)
-
-        breathe = 0 if (self.moving or self.in_air) else int(round(math.sin(frame * 0.07)))
-        wave = math.sin(frame * 0.25 + self.walk)
-        bounce = abs(math.sin(self.walk * 2)) * (2.3 if self.running else 1.0) if self.moving else 0
-        top_y = base_y - h + bounce
-        head_cx, head_cy = cx + facing * 1.5, top_y + 8 * sy + breathe
-
-        # A narrow, uneven coat replaces the old round, stacked body silhouette.
-        lift1 = max(0.0, math.sin(self.walk)) * 3 if self.moving else 0
-        lift2 = max(0.0, -math.sin(self.walk)) * 3 if self.moving else 0
+        # Keep the whole silhouette close to the 28x40 collision body. The old
+        # 61px coat stretched well above it and made the Recorder look lanky.
+        scale = clamp(rect.h / 40.0, 0.75, 1.6)
+        sx = scale * (1.0 + 0.10 * self.squash)
+        sy = scale * (1.0 - 0.10 * self.squash + self.stretch * 0.28)
+        cx = int(round(rect.centerx + self.lean * 0.55))
+        ground = rect.bottom - 1
+        bob = abs(math.sin(self.walk * 2.0)) * (1.1 if self.running else 0.45) if self.moving else 0.0
+        breathe = math.sin(frame * 0.045) * 0.45 if not self.moving and not self.in_air else 0.0
+        top = ground - 39 * sy - bob + breathe
+        coat = (88, 38, 42) if self.hurt else (34, 39, 44)
+        coat_edge = (146, 76, 68) if self.hurt else (76, 82, 84)
+        coat_shadow = (17, 20, 25)
+        cloth_light = (60, 67, 70)
+        leather = (73, 54, 39)
+        metal = (177, 154, 111)
         stride = math.sin(self.walk)
-        stride_len = 6 if self.running else 4
-        leg_color = (27, 28, 34)
-        for side, phase in ((-1, stride), (1, -stride)):
-            hip = (int(cx + side * 4 * sx), int(top_y + 34 * sy))
-            knee = (int(cx + side * 4 * sx + phase * stride_len * 0.45),
-                    int(top_y + (39 if self.in_air else 41) * sy - max(0, phase) * 2))
-            foot_x = int(cx + side * 4 * sx + phase * stride_len)
-            foot_y = int(base_y - 2 - (max(0, phase) * 3 if self.moving else 0))
+        leg_y = ground - 8 * sy
+        leg_swing = stride * (4.0 if self.running else 2.7) * sx if self.moving else 0.0
+
+        # Draw the subtle hit/invulnerability halo behind the figure, never over it.
+        if invincible > 0:
+            pulse = 0.5 + 0.5 * math.sin(frame * 0.16)
+            if pulse > 0.32:
+                add_glow(surface, cx, round(top + 19 * sy), 12,
+                         (104, 39, 47) if self.hurt else (77, 70, 59), steps=3)
+
+        # Compact boots and legs remain visible under the short, heavy coat.
+        for side, swing in ((-1, leg_swing), (1, -leg_swing)):
+            hip = (cx + side * 4 * sx, leg_y)
+            knee = (cx + side * 4 * sx + swing * 0.38, ground - 4 * sy)
+            foot = (cx + side * 4 * sx + swing, ground - (4.5 * sy if self.in_air else 1))
             if self.in_air:
-                knee = (knee[0] - side * 2, int(top_y + 39 * sy))
-                foot_y = int(base_y - 7)
-            pygame.draw.lines(surface, leg_color, False, [hip, knee, (foot_x, foot_y - 1)], 4)
-            pygame.draw.circle(surface, (45, 42, 45), knee, 2)
-            pygame.draw.ellipse(surface, (18, 18, 22), (foot_x - 5, foot_y - 2, 10, 5))
+                knee = (knee[0], knee[1] - 2 * sy)
+            pygame.draw.lines(surface, (23, 25, 29), False, [hip, knee, foot], max(2, round(3 * sx)))
+            boot = pygame.Rect(round(foot[0] - 4 * sx), round(foot[1] - 2 * sy),
+                               max(6, round(8 * sx)), max(3, round(4 * sy)))
+            pygame.draw.ellipse(surface, (13, 15, 18), boot)
+            pygame.draw.line(surface, (92, 82, 69), boot.topleft, (boot.right - 2, boot.top), 1)
 
-        coat_points = [(cx - 5 * sx, top_y + 14 * sy), (cx - 11 * sx, top_y + 20 * sy),
-                       (cx - 9 * sx, top_y + 36 * sy), (cx - 6 * sx, top_y + 40 * sy),
-                       (cx + 8 * sx, top_y + 38 * sy), (cx + 10 * sx, top_y + 21 * sy),
-                       (cx + 4 * sx, top_y + 14 * sy)]
-        pygame.draw.polygon(surface, coat, coat_points)
-        pygame.draw.lines(surface, coat_edge, False, [coat_points[1], (cx - 6 * sx, top_y + 24 * sy),
-                                                       (cx - 4 * sx, top_y + 38 * sy)], 1)
-        pygame.draw.line(surface, (22, 23, 28), (cx + 2 * sx, top_y + 24 * sy),
-                         (cx + 3 * sx, top_y + 36 * sy), 1)
-        for button_y in (27, 32):
-            pygame.draw.circle(surface, (118, 101, 77), (int(cx + 1 * sx), int(top_y + button_y * sy)), 1)
-        # Narrow sleeves and pale hands make the body read as a person, not a snow figure.
-        sleeve_end_y = top_y + 35 * sy
-        arm_swing = stride * (5 if self.running else 3) if self.moving else 0
-        jump_tuck = -3 if self.in_air else 0
-        left_hand = (int(cx - 9 * sx - arm_swing), int(sleeve_end_y + jump_tuck))
-        right_hand = (int(cx + 8 * sx + arm_swing), int(sleeve_end_y - jump_tuck))
-        pygame.draw.lines(surface, coat, False, [(cx - 7 * sx, top_y + 17 * sy),
-                                                  (cx - 12 * sx - arm_swing * 0.5, top_y + 24 * sy + lift1),
-                                                  left_hand], 4)
-        pygame.draw.lines(surface, coat, False, [(cx + 6 * sx, top_y + 17 * sy),
-                                                  (cx + 11 * sx + arm_swing * 0.5, top_y + 25 * sy + lift2),
-                                                  right_hand], 4)
-        pygame.draw.circle(surface, face_color, left_hand, 2)
-        pygame.draw.circle(surface, face_color, right_hand, 2)
+        if not self.in_air:
+            pygame.draw.ellipse(surface, (15, 13, 18),
+                                (cx - 13 * sx, ground - 3, 26 * sx, 6 * sy))
 
-        # The red scarf is loose and dragged to one side, like a strip of warning tape.
-        scarf = (110, 15, 15) if self.hurt else (153, 35, 43)
-        flutter = wave * (4 if self.running else 2) if self.moving else math.sin(frame * 0.045) * 1.5
-        pygame.draw.polygon(surface, scarf, [(cx - 7 * sx, top_y + 15 * sy),
-                                             (cx + 6 * sx, top_y + 16 * sy),
-                                             (cx + 4 * sx, top_y + 21 * sy),
-                                             (cx - 6 * sx, top_y + 20 * sy)])
-        trail = -1 if facing > 0 else 1
-        pygame.draw.polygon(surface, scarf, [(cx + trail * 5 * sx, top_y + 18 * sy),
-                                             (cx + trail * 13 * sx, top_y + 19 * sy + flutter),
-                                             (cx + trail * 10 * sx, top_y + 24 * sy + flutter),
-                                             (cx + trail * 4 * sx, top_y + 21 * sy)])
+        coat_shape = [(cx - 6 * sx, top + 15 * sy), (cx - 10 * sx, top + 18 * sy),
+                      (cx - 9 * sx, ground - 4 * sy), (cx - 4 * sx, ground - 2 * sy),
+                      (cx, ground - 5 * sy), (cx + 5 * sx, ground - 2 * sy),
+                      (cx + 10 * sx, ground - 5 * sy), (cx + 9 * sx, top + 18 * sy),
+                      (cx + 5 * sx, top + 14 * sy)]
+        smooth_polygon(surface, coat_shadow, [(x + 2 * sx, y + 1) for x, y in coat_shape])
+        smooth_polygon(surface, coat, coat_shape)
+        smooth_polygon(surface, cloth_light, [(cx - 5 * sx, top + 17 * sy),
+                                               (cx - 1 * sx, top + 19 * sy),
+                                               (cx - 2 * sx, ground - 7 * sy),
+                                               (cx - 6 * sx, ground - 4 * sy)])
+        pygame.draw.lines(surface, coat_edge, False,
+                          [(cx - 9 * sx, top + 19 * sy), (cx - 8 * sx, ground - 5 * sy),
+                           (cx - 4 * sx, ground - 3 * sy)], 1)
+        pygame.draw.line(surface, (18, 21, 25), (cx + 2 * sx, top + 20 * sy),
+                         (cx + 1 * sx, ground - 6 * sy), 1)
 
-        # The hood is a dark, pointed silhouette. No face details appear before the reveal.
-        hood = (24, 25, 30)
-        lining = (64, 63, 67)
-        pygame.draw.polygon(surface, hood, [(cx - 10 * sx, top_y + 18 * sy),
-                                            (cx - 11 * sx, top_y + 8 * sy),
-                                            (cx - 7 * sx, top_y + 1 * sy),
-                                            (cx, top_y - 2 * sy),
-                                            (cx + 8 * sx, top_y + 2 * sy),
-                                            (cx + 11 * sx, top_y + 9 * sy),
-                                            (cx + 8 * sx, top_y + 18 * sy)])
-        # Hood lining frames an empty black opening, rather than a visible head.
-        pygame.draw.polygon(surface, lining, [(cx - 7 * sx, top_y + 7 * sy),
-                                              (cx - 4 * sx, top_y + 4 * sy),
-                                              (cx + 4 * sx, top_y + 4 * sy),
-                                              (cx + 7 * sx, top_y + 8 * sy),
-                                              (cx + 6 * sx, top_y + 16 * sy),
-                                              (cx - 6 * sx, top_y + 16 * sy)])
-        pygame.draw.polygon(surface, (4, 5, 8), [(cx - 5 * sx, top_y + 8 * sy),
-                                                  (cx - 3 * sx, top_y + 6 * sy),
-                                                  (cx + 3 * sx, top_y + 6 * sy),
-                                                  (cx + 5 * sx, top_y + 9 * sy),
-                                                  (cx + 5 * sx, top_y + 16 * sy),
-                                                  (cx - 5 * sx, top_y + 16 * sy)])
-        pygame.draw.line(surface, (86, 84, 87), (cx - 8 * sx, top_y + 8 * sy),
-                         (cx - 6 * sx, top_y + 17 * sy), 1)
-        pygame.draw.line(surface, (18, 19, 24), (cx + 7 * sx, top_y + 8 * sy),
-                         (cx + 6 * sx, top_y + 17 * sy), 1)
+        # The silhouette is broad through the shoulders, with a short mantle and a deep hood.
+        mantle = [(cx - 9 * sx, top + 15 * sy), (cx - 5 * sx, top + 12 * sy),
+                  (cx + 5 * sx, top + 13 * sy), (cx + 10 * sx, top + 18 * sy),
+                  (cx + 4 * sx, top + 21 * sy), (cx - 6 * sx, top + 20 * sy)]
+        smooth_polygon(surface, (48, 53, 57), mantle)
+        pygame.draw.lines(surface, (97, 88, 74), False, mantle[1:5], 1)
+
+        # Arms counter-swing; in the air they lift protectively instead of dangling.
+        arm = leg_swing * -0.55 if self.moving else math.sin(frame * 0.035) * 0.35
+        lift = 4 * sy if self.in_air else 0
+        for side in (-1, 1):
+            shoulder = (cx + side * 7 * sx, top + 18 * sy)
+            elbow = (cx + side * (9 * sx + arm * 0.35), top + 25 * sy - lift * 0.55)
+            hand = (cx + side * (8 * sx + arm), top + 30 * sy - lift)
+            pygame.draw.lines(surface, coat_shadow, False, [shoulder, elbow, hand], max(4, round(5 * sx)))
+            pygame.draw.lines(surface, coat_edge, False, [shoulder, elbow, hand], max(2, round(3 * sx)))
+            smooth_ellipse(surface, (28, 29, 31), (hand[0] - 2 * sx, hand[1] - 2 * sy,
+                                                     5 * sx, 5 * sy))
+
+        # Hood: a readable, compact shape with no face or eyes.
+        hood = [(cx - 7 * sx, top + 18 * sy), (cx - 8 * sx, top + 9 * sy),
+                (cx - 5 * sx, top + 3 * sy), (cx, top), (cx + 6 * sx, top + 3 * sy),
+                (cx + 8 * sx, top + 10 * sy), (cx + 6 * sx, top + 18 * sy)]
+        smooth_polygon(surface, (15, 18, 23), hood)
+        pygame.draw.lines(surface, (81, 84, 84), False, hood[1:6], 1)
+        face = [(cx - 5 * sx, top + 7 * sy), (cx, top + 5 * sy),
+                (cx + 5 * sx, top + 8 * sy), (cx + 4 * sx, top + 16 * sy),
+                (cx, top + 19 * sy), (cx - 4 * sx, top + 16 * sy)]
+        smooth_polygon(surface, (2, 3, 6), face)
+        smooth_polygon(surface, (25, 28, 32), [(cx - 5 * sx, top + 8 * sy),
+                                               (cx - 3 * sx, top + 7 * sy),
+                                               (cx - 4 * sx, top + 15 * sy)])
+
+        # Visible field kit: one worn strap, an analog recorder, and a hip satchel.
+        strap = [(cx + 5 * sx, top + 16 * sy), (cx + 7 * sx, top + 17 * sy),
+                 (cx - 4 * sx, top + 29 * sy), (cx - 6 * sx, top + 28 * sy)]
+        smooth_polygon(surface, leather, strap)
+        recorder = pygame.Rect(round(cx - 2 * sx), round(top + 23 * sy),
+                               max(6, round(7 * sx)), max(7, round(8 * sy)))
+        pygame.draw.rect(surface, (20, 23, 25), recorder, border_radius=2)
+        pygame.draw.rect(surface, metal, recorder, 1, border_radius=2)
+        pygame.draw.circle(surface, (195, 57, 47) if self.hurt else (203, 164, 91),
+                           (recorder.centerx, recorder.y + 2), 1)
+        satchel = pygame.Rect(round(cx + 5 * sx), round(top + 27 * sy),
+                              max(5, round(7 * sx)), max(7, round(9 * sy)))
+        pygame.draw.rect(surface, (48, 39, 32), satchel, border_radius=2)
+        pygame.draw.rect(surface, (112, 88, 61), satchel, 1, border_radius=2)
+        pygame.draw.line(surface, (166, 137, 91), satchel.midtop, satchel.midbottom, 1)
+
 
 
 # ------------------------------------------------------------------
 # monsters
 # ------------------------------------------------------------------
-def draw_boss_domain(surface, kind, frame):
-    """Tint and reshape boss rooms into the space each presence seems to own."""
-    palettes = {
-        "doorstalker": ((23, 8, 13), (156, 38, 42)),
-        "beamer": ((7, 17, 25), (71, 170, 197)),
-        "summoner": ((25, 19, 22), (171, 137, 91)),
-        "guardian": ((19, 20, 24), (149, 125, 86)),
-        "warden": ((14, 8, 18), (165, 46, 65)),
-        "secret_boss": ((21, 20, 18), (189, 174, 139)),
+def draw_boss_domain(surface, kind, frame, display_name=""):
+    """Give each boss a restrained architectural signature without crowding play space."""
+    # Every arena uses the same near-monochrome mansion palette. Subtle accent changes
+    # distinguish rooms, while the bright attack telegraphs remain the strongest signal.
+    accents = {
+        "doorstalker": (139, 91, 84), "beamer": (104, 128, 133),
+        "summoner": (139, 123, 98), "guardian": (131, 119, 96),
+        "warden": (132, 91, 101), "secret_boss": (145, 132, 105),
+        "guide_boss": (110, 105, 117), "porter": (135, 116, 91),
+        "laundress": (137, 129, 125), "stoker": (145, 105, 84),
+        "index_boss": (109, 125, 128), "original": (126, 102, 119),
     }
-    dark, accent = palettes.get(kind, ((18, 14, 20), (140, 50, 60)))
-    veil = pygame.Surface((W, H), pygame.SRCALPHA)
-    veil.fill((*dark, 126))
-    surface.blit(veil, (0, 0))
-    # The room's edges pull toward its center, suggesting the boss is replacing the space.
-    pygame.draw.rect(surface, (*accent, 110), (8, 72, W - 16, H - 90), 1)
+    accent = accents.get(kind, (124, 106, 103))
+    layer = pygame.Surface((W, H), pygame.SRCALPHA)
+    layer.fill((11, 10, 13, 58))
+
+    # A quiet perimeter frame anchors the scene while leaving the central combat lane clear.
+    pygame.draw.line(layer, (*accent, 70), (18, 78), (782, 78), 1)
+    pygame.draw.line(layer, (150, 143, 132, 42), (18, 451), (782, 451), 1)
+
     if kind == "doorstalker":
-        for i in range(5):
-            width = 90 + i * 82
-            x = (W - width) // 2
-            shift = int(math.sin(frame * 0.035 + i) * (i + 1) * 3)
-            pygame.draw.rect(surface, mix(dark, accent, 0.22 + i * 0.09),
-                             (x + shift, 92 + i * 13, width, 316 - i * 25), 2)
-        for x in (72, 728):
-            pygame.draw.line(surface, accent, (x, 90), (x + int(math.sin(frame * .04) * 8), 420), 1)
+        # One looming doorway: the boss's silhouette completes the missing center.
+        pygame.draw.rect(layer, (5, 5, 7, 145), (292, 88, 216, 350))
+        pygame.draw.rect(layer, (*accent, 110), (278, 76, 244, 374), 3)
+        pygame.draw.line(layer, (168, 155, 137, 60), (296, 105), (296, 420), 1)
+        pygame.draw.circle(layer, (*accent, 90), (492, 262), 4)
     elif kind == "beamer":
-        for x in range(-120, W + 120, 52):
-            pygame.draw.line(surface, (42, 103, 124), (400, 82), (x, 446), 1)
-        scan_y = 125 + int((frame * 1.7) % 260)
-        pygame.draw.line(surface, (83, 180, 202), (50, scan_y), (W - 50, scan_y), 2)
-        pygame.draw.rect(surface, (72, 150, 177), (26, 98, W - 52, H - 122), 1)
+        # A single projector housing and one dim beam axis establish the surveillance room.
+        pygame.draw.rect(layer, (19, 20, 22, 150), (342, 82, 116, 34), border_radius=4)
+        pygame.draw.rect(layer, (*accent, 100), (342, 82, 116, 34), 1, border_radius=4)
+        pygame.draw.circle(layer, (*accent, 95), (400, 99), 8, 2)
+        pygame.draw.line(layer, (140, 151, 148, 35), (400, 117), (400, 434), 1)
     elif kind == "summoner":
-        # A courtroom with no audience: columns and a raised bench frame the Counsel.
-        for x in (92, 235, 565, 708):
-            pygame.draw.rect(surface, (39, 32, 32), (x, 86, 16, 305))
-            pygame.draw.rect(surface, (121, 91, 65), (x - 8, 82, 32, 8))
-            pygame.draw.rect(surface, (121, 91, 65), (x - 5, 386, 26, 7))
-        pygame.draw.line(surface, accent, (60, 130), (740, 130), 2)
-        for x in range(110, 720, 72):
-            pygame.draw.line(surface, (65, 47, 44), (x, 131), (x + 24, 166), 1)
-    elif kind in ("guardian", "secret_boss"):
-        # A sealed threshold and iron bars make this fight feel guarded, not like a normal room.
-        pygame.draw.arc(surface, accent, (180, 56, 440, 380), 0, math.pi, 3)
-        for x in range(220, 601, 38):
-            pygame.draw.line(surface, (61, 57, 55), (x, 96), (x, 436), 2)
-        pygame.draw.line(surface, accent, (190, 282), (610, 282), 2)
-        pygame.draw.rect(surface, (7, 7, 9), (344, 95, 112, 330), 2)
+        # Empty courtroom: a raised, broad bench and only two severe side columns.
+        for x in (128, 656):
+            pygame.draw.rect(layer, (30, 28, 28, 130), (x, 98, 16, 282))
+            pygame.draw.rect(layer, (*accent, 65), (x - 5, 95, 26, 5))
+        pygame.draw.rect(layer, (33, 29, 27, 150), (285, 314, 230, 58))
+        pygame.draw.line(layer, (*accent, 90), (285, 314), (515, 314), 2)
+        pygame.draw.rect(layer, (18, 17, 18, 100), (385, 372, 30, 62))
+    elif kind == "guardian":
+        # A stone arch with one closed gate; the bars stay behind the playable floor.
+        pygame.draw.arc(layer, (*accent, 100), (285, 92, 230, 305), math.pi, math.tau, 3)
+        pygame.draw.line(layer, (*accent, 95), (285, 245), (515, 245), 2)
+        for x in (310, 400, 490):
+            pygame.draw.line(layer, (139, 135, 127, 72), (x, 250), (x, 425), 2)
     elif kind == "warden":
-        # The Record's arena folds into a ledger grid with a receding, broken timecode.
-        vanishing = (400 + int(math.sin(frame * .025) * 28), 100)
-        for x in range(-160, W + 180, 64):
-            pygame.draw.line(surface, (81, 38, 57), vanishing, (x, 460), 1)
-        for y in (180, 235, 300, 374, 448):
-            pygame.draw.line(surface, (88, 39, 57), (28, y), (772, y), 1)
-        for i in range(6):
-            x = (frame * 2 + i * 157) % W
-            pygame.draw.line(surface, (140, 43, 59), (x, 80), (x + 34, 80), 2)
-    pygame.draw.rect(surface, (*accent, 80), (5, 70, W - 10, H - 76), 2)
+        # A sparse ledger perspective: only two converging lines and a broken time bar.
+        pygame.draw.line(layer, (*accent, 65), (306, 86), (120, 438), 1)
+        pygame.draw.line(layer, (*accent, 65), (494, 86), (680, 438), 1)
+        pygame.draw.line(layer, (156, 145, 139, 48), (323, 167), (477, 167), 1)
+        pygame.draw.line(layer, (156, 145, 139, 48), (345, 256), (455, 256), 1)
+    elif kind == "secret_boss":
+        # Evidence vault: one sealed cabinet with a narrow viewing slit.
+        pygame.draw.rect(layer, (24, 24, 23, 150), (306, 107, 188, 322), border_radius=5)
+        pygame.draw.rect(layer, (*accent, 105), (306, 107, 188, 322), 2, border_radius=5)
+        pygame.draw.rect(layer, (4, 5, 7, 175), (365, 228, 70, 18))
+        pygame.draw.circle(layer, (*accent, 100), (400, 237), 3)
+    elif kind == "guide_boss":
+        # The Guide's abandoned instruction room: a plain lectern beneath a narrow lamp.
+        pygame.draw.line(layer, (146, 140, 132, 70), (400, 80), (400, 154), 1)
+        pygame.draw.polygon(layer, (152, 143, 123, 42), [(375, 154), (425, 154), (451, 218), (349, 218)])
+        pygame.draw.rect(layer, (28, 27, 29, 150), (333, 317, 134, 22))
+        pygame.draw.polygon(layer, (25, 24, 26, 140), [(356, 339), (444, 339), (458, 432), (342, 432)])
+    elif kind == "porter":
+        # A service passage reduced to one central door and two shallow side recesses.
+        for x in (134, 666):
+            pygame.draw.rect(layer, (15, 14, 15, 100), (x - 40, 142, 80, 250))
+            pygame.draw.rect(layer, (112, 105, 96, 55), (x - 40, 142, 80, 250), 1)
+        pygame.draw.rect(layer, (24, 22, 21, 145), (336, 103, 128, 333))
+        pygame.draw.rect(layer, (*accent, 105), (326, 94, 148, 350), 3)
+        pygame.draw.circle(layer, (*accent, 95), (448, 269), 4)
+    elif kind == "laundress":
+        # A single hanging shroud creates a recognizable silhouette without blocking lanes.
+        pygame.draw.line(layer, (146, 140, 134, 75), (238, 105), (562, 105), 3)
+        sheet = [(346, 108), (454, 108), (448, 391), (427, 380), (400, 401), (373, 380), (352, 391)]
+        pygame.draw.polygon(layer, (55, 52, 53, 105), sheet)
+        pygame.draw.lines(layer, (*accent, 75), True, sheet, 1)
+        pygame.draw.line(layer, (148, 143, 137, 45), (369, 143), (432, 143), 1)
+    elif kind == "stoker":
+        # One cold furnace mouth at the back wall; no animated flames compete with hazards.
+        pygame.draw.rect(layer, (24, 20, 19, 150), (328, 339, 144, 89))
+        pygame.draw.rect(layer, (*accent, 90), (328, 339, 144, 89), 2)
+        pygame.draw.rect(layer, (7, 7, 8, 170), (348, 357, 104, 70))
+        pygame.draw.line(layer, (*accent, 65), (356, 378), (444, 378), 1)
+    elif kind == "index_boss":
+        # A pair of tall file stacks frame the boss, leaving the center mostly empty.
+        for x in (112, 626):
+            pygame.draw.rect(layer, (21, 24, 25, 140), (x, 112, 62, 300))
+            pygame.draw.rect(layer, (*accent, 75), (x, 112, 62, 300), 1)
+            for y in (184, 256, 328):
+                pygame.draw.line(layer, (130, 139, 137, 50), (x + 8, y), (x + 54, y), 1)
+    elif kind == "original":
+        # A single offset frame suggests a copied room without multiplying outlines.
+        pygame.draw.rect(layer, (*accent, 65), (56, 100, W - 112, 330), 1)
+        offset = int(math.sin(frame * 0.018) * 3)
+        pygame.draw.line(layer, (*accent, 38), (62 + offset, 112), (62 + offset, 418), 1)
+
+    surface.blit(layer, (0, 0))
 
 
 def _lurker(surface, m, frame, player):
@@ -922,58 +1128,1156 @@ def _lurker(surface, m, frame, player):
     if m.defeated:
         return
     r = m.rect
-    pulse = int(18 + 10 * (0.5 + 0.5 * math.sin(frame * 0.22)))
-    pygame.draw.rect(surface, (25, 20, 21), r.inflate(8, 5), border_radius=3)
-    pygame.draw.rect(surface, (63, 43, 34), r, border_radius=2)
-    pygame.draw.rect(surface, (113, 81, 55), r, 2, border_radius=2)
-    pygame.draw.line(surface, (24, 19, 20), (r.centerx, r.top + 3), (r.centerx, r.bottom - 3), 2)
+    phase = _visual_phase(m)
+    pulse = int(20 + 7 * (0.5 + 0.5 * math.sin(frame * 0.12 + phase)))
+    outer = [(r.left + 2, r.bottom), (r.left, r.top + 10), (r.left + 5, r.top + 3),
+             (r.centerx, r.top), (r.right - 5, r.top + 3), (r.right, r.top + 10),
+             (r.right - 2, r.bottom)]
+    smooth_polygon(surface, (19, 17, 19), [(x + 3, y + 2) for x, y in outer])
+    smooth_polygon(surface, (60, 43, 35), outer)
+    smooth_polygon(surface, (91, 65, 47), [(r.left + 3, r.bottom - 2), (r.left + 5, r.top + 10),
+                                              (r.centerx - 2, r.top + 5), (r.centerx - 3, r.bottom - 5)])
+    pygame.draw.lines(surface, (143, 105, 71), True, outer, 1)
+    pygame.draw.line(surface, (26, 20, 20), (r.centerx, r.top + 4), (r.centerx, r.bottom - 3), 2)
     # Three old gouges make the wrong cabinet identifiable before it becomes active.
     for scratch in range(3):
         sy = r.top + 12 + scratch * 6
-        pygame.draw.line(surface, (30, 21, 19), (r.left + 5, sy), (r.left + 13, sy - 4), 1)
-    pygame.draw.circle(surface, (193, 157, 83), (r.centerx - 5, r.centery), 2)
+        pygame.draw.line(surface, (31, 22, 21), (r.left + 5, sy), (r.left + 13, sy - 4), 1)
+    smooth_ellipse(surface, (193, 157, 83), (r.centerx - 6, r.centery - 1, 3, 5))
     opening = 2 + int(max(0, 72 - m.attack_warning) / 8) if m.state == "warning" else 2
-    pygame.draw.line(surface, (5, 4, 7), (r.centerx + 1, r.top + 7),
-                     (r.centerx + 1 + opening, r.bottom - 7), 1 + opening // 3)
+    seam_x = r.centerx + 1 + round(math.sin(frame * 0.035 + phase) * 1.2)
+    pygame.draw.line(surface, (5, 4, 7), (seam_x, r.top + 7),
+                     (seam_x + opening, r.bottom - 7), 1 + opening // 3)
+    if m.state == "warning":
+        split = [(seam_x, r.centery - 7), (seam_x + opening + 4, r.centery),
+                 (seam_x, r.centery + 8)]
+        smooth_polygon(surface, (12, 7, 10), split)
+        smooth_ellipse(surface, (pulse + 65, 34, 40), (seam_x - 2, r.centery - 2, 4, 4))
     if m.state in ("warning", "lunging"):
         pygame.draw.circle(surface, (pulse + 70, 31, 35), (r.centerx, r.top + 8), 2)
 
 
 def _crawler(surface, m, frame, player):
-    """Long-limbed ceiling shape that advances only while outside the player's gaze."""
+    """A human test subject folded into a ceiling crawler; six hooked limbs make it asymmetric."""
     if m.defeated:
         return
     r = m.rect
     cx, cy = r.centerx, r.centery
-    shade = (71, 72, 78) if m.look_frozen else (25, 24, 31)
-    pygame.draw.ellipse(surface, shade, (r.x + 4, r.y + 8, r.w - 8, r.h - 14))
-    pygame.draw.line(surface, (12, 11, 16), (cx, r.top + 5), (cx, r.top - 13), 3)
+    phase_offset = _visual_phase(m)
+    shade = (84, 83, 84) if m.look_frozen else (25, 24, 31)
+    # A bent human trunk is visible inside the silhouette: shoulder cage, spine,
+    # hanging head, and torn cloth beneath an irregular shell of scarred tissue.
+    trunk = [(cx - 7, r.y + 9), (cx - 3, r.y + 4), (cx + 4, r.y + 6),
+             (cx + 8, r.y + 14), (cx + 4, r.y + 22), (cx + 6, r.bottom - 4),
+             (cx - 5, r.bottom - 2), (cx - 3, r.y + 21), (cx - 9, r.y + 16)]
+    smooth_polygon(surface, (10, 10, 15), [(x + 2, y + 2) for x, y in trunk])
+    smooth_polygon(surface, shade, trunk)
+    smooth_polygon(surface, mix(shade, (106, 97, 94), 0.28),
+                   [(cx - 5, r.y + 10), (cx - 1, r.y + 8), (cx + 3, r.y + 14),
+                    (cx, r.y + 20), (cx - 4, r.y + 18)])
+    pygame.draw.line(surface, (112, 100, 97), (cx, r.y + 10), (cx + 1, r.bottom - 6), 1)
+    for rib in range(3):
+        yy = r.y + 14 + rib * 4
+        pygame.draw.arc(surface, (68, 62, 64), (cx - 6, yy - 2, 12, 6), math.pi * 0.1, math.pi * 0.9, 1)
+    # The face hangs below its shoulders, almost hidden in the torso's shadow.
+    smooth_ellipse(surface, (8, 7, 12), (cx - 5, r.y + 18, 10, 10))
+    face_glint = (209, 72, 57) if m.state == "warning" else (170, 148, 130) if m.look_frozen else (104, 40, 42)
+    smooth_ellipse(surface, face_glint, (cx - 3, r.y + 21, 2, 2))
+    smooth_ellipse(surface, face_glint, (cx + 2, r.y + 21, 2, 2))
+    filament_x = cx + round(math.sin(frame * 0.032 + phase_offset) * 2)
+    pygame.draw.line(surface, (106, 98, 93), (filament_x, 0), (cx, r.top + 8), 1)
+    # Six bent limbs move in staggered pairs, rather than the old eight identical legs.
+    limb_specs = ((-1, 10, 0, 14), (1, 12, 1, 11), (-1, 17, 2, 17),
+                  (1, 19, 3, 15), (-1, 24, 4, 11), (1, 25, 5, 18))
+    for side, anchor_offset, limb_index, reach in limb_specs:
+        cycle = frame * 0.045 + phase_offset + limb_index * 1.35
+        flex = math.sin(cycle) * 2.0
+        anchor = (cx + side * 4, r.y + anchor_offset)
+        elbow = (cx + side * (r.w // 2 + 2) + flex, r.y + anchor_offset - 3 + flex * 0.35)
+        wrist = (cx + side * (r.w // 2 + reach // 2) + flex * 0.6,
+                 r.y + anchor_offset - reach * 0.72 + flex)
+        hook = (wrist[0] - side * 3, wrist[1] - 4)
+        limb = [anchor, elbow, wrist, hook]
+        pygame.draw.lines(surface, (10, 10, 14), False, limb, 4)
+        pygame.draw.lines(surface, (shade[0] + 16, shade[1] + 15, shade[2] + 13), False, limb, 2)
+        smooth_ellipse(surface, (115, 99, 91), (elbow[0] - 2, elbow[1] - 2, 4, 4))
+    if m.state == "warning":
+        # A floor marker makes the locked drop lane readable before the Crawler falls.
+        tx = int(m.drop_target_x)
+        pulse = 0.5 + 0.5 * math.sin(frame * 0.25)
+        marker = (int(115 + 75 * pulse), 36, 43)
+        pygame.draw.line(surface, marker, (tx, H - 53), (tx, H - 35), 2)
+        pygame.draw.circle(surface, marker, (tx, H - 28), 8, 1)
+        pygame.draw.line(surface, marker, (tx - 12, H - 28), (tx + 12, H - 28), 1)
+
+
+def _collector(surface, m, frame, player):
+    """An old linen cart that steals loose tokens and can be stopped with a stomp."""
+    if m.defeated:
+        return
+    r = m.rect
+    phase = _visual_phase(m)
+    body = r
+    pygame.draw.ellipse(surface, (11, 10, 11), (r.x - 5, r.bottom - 5, r.w + 10, 10))
+    for wx in (r.x + 10, r.right - 10):
+        pygame.draw.circle(surface, (19, 17, 18), (wx, r.bottom - 2), 7)
+        pygame.draw.circle(surface, (112, 92, 68), (wx, r.bottom - 2), 3, 1)
+    cx = body.centerx
+    canvas = [(body.left + 4, body.bottom - 7), (body.left + 2, body.top + 13),
+              (body.left + 8, body.top + 5), (cx - 3, body.top + 2),
+              (body.right - 6, body.top + 7), (body.right - 2, body.top + 17),
+              (body.right - 4, body.bottom - 7), (cx + 7, body.bottom - 4),
+              (cx, body.bottom - 8), (cx - 7, body.bottom - 4)]
+    smooth_polygon(surface, (26, 24, 23), [(x + 2, y + 2) for x, y in canvas])
+    smooth_polygon(surface, (57, 48, 42), canvas)
+    smooth_polygon(surface, (91, 72, 56), [(body.left + 6, body.top + 12), (cx - 2, body.top + 8),
+                                             (cx - 5, body.bottom - 9), (body.left + 5, body.bottom - 8)])
+    pygame.draw.lines(surface, (133, 105, 78), True, canvas, 1)
+    # The canvas seam gapes over a dark mouth, while arms reach from below the hem.
+    mouth_open = 8 + round(math.sin(frame * 0.045 + phase) * 1.5)
+    smooth_ellipse(surface, (12, 10, 11), (cx - mouth_open, body.centery - 1,
+                                            mouth_open * 2, max(8, body.h // 3)))
+    pygame.draw.arc(surface, (136, 102, 70), (cx - mouth_open, body.centery - 2,
+                                                mouth_open * 2, max(8, body.h // 3)), 0, math.pi, 1)
+    for offset in (8, 18, 28):
+        reach = math.sin(frame * .06 + phase + offset * 0.13) * 3.5
+        hand = (body.left + offset, body.bottom - 8)
+        elbow = (int(hand[0] + reach), body.bottom - 1)
+        pygame.draw.lines(surface, (49, 40, 35), False, [hand, elbow], 3)
+        pygame.draw.line(surface, (125, 92, 68), elbow, (elbow[0] + 2, elbow[1] + 4), 1)
+    if m.carrying_coin:
+        smooth_ellipse(surface, (226, 191, 94), (cx - 4, body.centery - 7, 8, 8), 1)
+        add_glow(surface, cx, body.centery - 4, 13, (124, 87, 36))
+    if m.stunned_timer > 0:
+        pygame.draw.arc(surface, (216, 187, 127), (r.x - 4, r.y - 7, r.w + 8, 18), 0.2, 2.9, 2)
+
+
+def _seamstress(surface, m, frame, player):
+    if m.defeated:
+        return
+    r = m.rect
+    pygame.draw.ellipse(surface, (10, 9, 11), (r.x - 6, r.bottom - 5, r.w + 12, 9))
+    phase = _visual_phase(m)
+    sway = math.sin(frame * 0.038 + phase) * 2.4
+    cx = r.centerx
+    shroud = [(cx - 3, r.y + 9), (cx + 7, r.y + 12), (cx + 13, r.y + 25),
+              (cx + 23 + sway, r.bottom - 2), (cx + 6, r.bottom - 6),
+              (cx - 4, r.bottom), (cx - 18, r.bottom - 3), (cx - 10, r.y + 25)]
+    smooth_polygon(surface, (25, 24, 29), [(x + 2, y + 1) for x, y in shroud])
+    smooth_polygon(surface, (58, 49, 52), shroud)
+    smooth_polygon(surface, (81, 67, 69), [(cx + 1, r.y + 15), (cx + 7, r.y + 16),
+                                             (cx + 13 + sway, r.bottom - 6), (cx + 2, r.bottom - 10)])
+    smooth_ellipse(surface, (26, 24, 27), (cx - 10, r.y - 3, 19, 26))
+    smooth_ellipse(surface, (10, 9, 13), (cx - 6, r.y + 2, 11, 18))
+    pygame.draw.arc(surface, (143, 119, 109), (cx - 9, r.y - 1, 17, 21), 0.2, math.pi - 0.2, 1)
     for side in (-1, 1):
-        wobble = int(math.sin(frame * 0.12 + side) * 3)
-        pygame.draw.lines(surface, shade, False,
-                          [(cx + side * 7, r.y + 12), (cx + side * 20, r.y + 2 + wobble),
-                           (cx + side * 24, r.y - 9), (cx + side * 18, r.y - 17)], 3)
-        pygame.draw.lines(surface, shade, False,
-                          [(cx + side * 5, r.y + 18), (cx + side * 17, r.y + 27 - wobble),
-                           (cx + side * 22, r.y + 38), (cx + side * 14, r.y + 43)], 3)
-    eye = (190, 41, 45) if not m.look_frozen else (167, 164, 145)
-    pygame.draw.circle(surface, eye, (cx - 4, cy + 1), 2)
-    pygame.draw.circle(surface, eye, (cx + 4, cy + 1), 2)
+        drag = math.sin(frame * 0.052 + phase + side * 0.8) * 3.2
+        shoulder = (cx + side * 8, r.y + 16)
+        elbow = (cx + side * (16 + drag), r.y + 27)
+        hand = (cx + side * (22 + drag), r.bottom - 2)
+        pygame.draw.lines(surface, (31, 27, 30), False, [shoulder, elbow, hand], 4)
+        pygame.draw.lines(surface, (116, 99, 92), False, [shoulder, elbow, hand], 1)
+        pygame.draw.lines(surface, (143, 48, 56), False,
+                          [(cx + side * 10, r.y + 20), (cx + side * (20 + drag), r.y + 31),
+                           (cx + side * (28 + drag), r.bottom - 5)], 1)
+        for finger in (-1, 0, 1):
+            pygame.draw.line(surface, (121, 94, 84), hand,
+                             (hand[0] + side * (finger + 1) * 3, hand[1] + 4 + abs(finger)), 1)
+    if m.state == "warning":
+        left, right = int(m.attack_x - m.attack_width // 2), int(m.attack_x + m.attack_width // 2)
+        color = mix((108, 42, 48), (178, 54, 62), 0.48 + 0.28 * math.sin(frame * 0.075 + phase))
+        pygame.draw.line(surface, color, (left, H - 50), (right, H - 50), 2)
+        for x in range(left + 8, right, 16):
+            pygame.draw.line(surface, (126, 79, 75), (x, H - 48), (x - 8, H - 39), 1)
+    elif m.state == "sweep":
+        hazard = m.attack_rect
+        pygame.draw.rect(surface, (60, 53, 54), hazard)
+        pygame.draw.line(surface, (152, 50, 58), hazard.topleft, hazard.topright, 3)
+
+
+def _pressureman(surface, m, frame, player):
+    if m.defeated:
+        return
+    r = m.rect
+    phase = _visual_phase(m)
+    pygame.draw.ellipse(surface, (10, 9, 10), (r.x - 6, r.bottom - 5, r.w + 12, 9))
+    cx = r.centerx
+    body = [(cx - 8, r.bottom), (cx - 13, r.bottom - 5), (cx - 10, r.y + 19),
+            (cx - 7, r.y + 11), (cx - 4, r.y + 4), (cx + 5, r.y + 2),
+            (cx + 10, r.y + 11), (cx + 12, r.y + 29), (cx + 8, r.bottom - 3)]
+    smooth_polygon(surface, (28, 27, 29), [(x + 2, y + 1) for x, y in body])
+    smooth_polygon(surface, (67, 56, 47), body)
+    smooth_polygon(surface, (102, 76, 54), [(cx - 6, r.y + 15), (cx - 2, r.y + 9),
+                                               (cx + 4, r.y + 11), (cx + 2, r.bottom - 7),
+                                               (cx - 7, r.bottom - 5)])
+    for side in (-1, 1):
+        pygame.draw.line(surface, (42, 36, 33), (cx + side * 11, r.y + 26),
+                         (cx + side * 15, r.bottom - 5), 3)
+        pygame.draw.circle(surface, (144, 105, 67), (cx + side * 13, r.bottom - 5), 2)
+    gauge = pygame.Rect(cx - 9, r.y + 13, 18, 18)
+    smooth_ellipse(surface, (19, 18, 19), gauge)
+    smooth_ellipse(surface, (157, 118, 70), gauge.inflate(-2, -2), 1)
+    angle = (frame * 0.032 + phase * 0.15) % math.tau if m.state == "warning" else 1.5
+    pygame.draw.line(surface, (225, 179, 96), gauge.center,
+                     (gauge.centerx + int(math.cos(angle) * 6), gauge.centery + int(math.sin(angle) * 6)), 2)
+    for x in (r.centerx - 5, r.centerx + 5):
+        eye = mix((107, 44, 36), (208, 76, 50), 0.5 + 0.5 * math.sin(frame * 0.08 + phase))
+        smooth_ellipse(surface, eye,
+                       (x - 2, r.y + 38, 4, 4))
+    if m.state == "warning":
+        pygame.draw.rect(surface, (174, 88, 46), (m.attack_x - 35, 440, 70, 5))
+        pygame.draw.line(surface, (192, 125, 70), (m.attack_x, 430), (m.attack_x, 450), 2)
+    elif m.state == "vent":
+        pygame.draw.rect(surface, (129, 124, 115), m.attack_rect)
+        for offset in (-18, 0, 18):
+            pygame.draw.line(surface, (205, 195, 177), (m.attack_x + offset, 430),
+                             (m.attack_x + offset + round(math.sin(frame * .12 + phase + offset) * 4), 190), 4)
+
+
+def _index(surface, m, frame, player):
+    if m.defeated:
+        return
+    r = m.rect
+    phase_offset = _visual_phase(m)
+    bob = math.sin(frame * .05 + phase_offset) * 1.2
+    cx = r.centerx
+    ytop = r.y + 3 + bob
+    body = [(cx - 8, r.bottom - 1), (cx - 14, r.bottom - 4), (cx - 11, ytop + 23),
+            (cx - 13, ytop + 11), (cx - 7, ytop + 2), (cx + 7, ytop + 2),
+            (cx + 13, ytop + 11), (cx + 10, ytop + 22), (cx + 14, r.bottom - 4),
+            (cx + 7, r.bottom - 1)]
+    pygame.draw.ellipse(surface, (12, 11, 13), (r.x - 7, r.bottom - 3, r.w + 14, 8))
+    smooth_polygon(surface, (19, 27, 31), [(x + 2, y + 1) for x, y in body])
+    smooth_polygon(surface, (48, 59, 62), body)
+    smooth_polygon(surface, (78, 100, 98), [(cx - 6, ytop + 5), (cx + 3, ytop + 7),
+                                               (cx + 1, r.bottom - 8), (cx - 7, r.bottom - 10)])
+    pygame.draw.lines(surface, (145, 163, 148), True, body, 1)
+    # Its face is a dark index window; labels drift as if they are being rewritten.
+    smooth_ellipse(surface, (8, 13, 16), (cx - 7, ytop + 4, 14, 16))
+    for i, yy in enumerate((ytop + 8, ytop + 13, ytop + 18)):
+        shift = round(math.sin(frame * 0.045 + phase_offset + i * 2) * 1.1)
+        pygame.draw.line(surface, (147, 166, 155), (cx - 4 + shift, yy), (cx + 3, yy - 1), 1)
+    for side in (-1, 1):
+        phase = math.sin(frame * 0.06 + phase_offset + side) * 1.5
+        leg = [(cx + side * 6, r.bottom - 8), (cx + side * 10, r.bottom - 3),
+               (cx + side * (15 + phase), r.bottom + 4)]
+        pygame.draw.lines(surface, (34, 42, 43), False, leg, 4)
+        pygame.draw.lines(surface, (112, 133, 126), False, leg, 1)
+    if m.state == "warning":
+        x = int(m.recorded_x)
+        color = mix((111, 42, 40), (193, 57, 51), 0.5 + 0.32 * math.sin(frame * 0.08 + phase_offset))
+        pygame.draw.line(surface, color, (x - 24, H - 52), (x + 24, H - 52), 2)
+        pygame.draw.line(surface, color, (x, H - 64), (x, H - 40), 1)
+    elif m.state == "stamp":
+        pygame.draw.rect(surface, (132, 42, 42), m.attack_rect, 2)
+        pygame.draw.line(surface, (178, 63, 55), (m.attack_x - 16, 409), (m.attack_x + 16, 437), 3)
+        pygame.draw.line(surface, (178, 63, 55), (m.attack_x + 16, 409), (m.attack_x - 16, 437), 3)
+
+
+def _floor2_boss(surface, m, frame, player):
+    """Five distinct Floor 2 silhouettes, each drawn around its own attack language."""
+    if m.defeated:
+        return
+    r = m.rect
+    cx, by = r.centerx, r.bottom
+    pulse = 0.5 + 0.5 * math.sin(frame * 0.16)
+    if m.kind == "porter":
+        # A hunched bellhop fused to a key rack; its broad shoulders read as a moving door.
+        add_glow(surface, cx, r.top + 20, 34, (105, 60, 26))
+        smooth_polygon(surface, (33, 29, 27), [(cx - 22, by), (cx - 18, r.top + 18),
+                           (cx - 11, r.top + 5), (cx + 11, r.top + 5),
+                           (cx + 20, r.top + 18), (cx + 25, by)])
+        pygame.draw.rect(surface, (105, 78, 49), (cx - 22, r.top + 24, 44, 30), 2)
+        pygame.draw.ellipse(surface, (8, 8, 10), (cx - 11, r.top + 5, 22, 25))
+        pygame.draw.line(surface, (184, 146, 84), (cx - 19, r.top + 16), (cx + 17, r.top + 16), 3)
+        for i in range(3):
+            ky = r.top + 36 + i * 8
+            pygame.draw.line(surface, (193, 158, 91), (cx + 14, ky), (cx + 27, ky), 2)
+            pygame.draw.circle(surface, (193, 158, 91), (cx + 27, ky), 3, 1)
+        if m.state == "door_warning":
+            pygame.draw.rect(surface, (230, 169, 80), (m.attack_lane - 54, 392, 108, 6), 2)
+        elif m.state == "slam":
+            pygame.draw.rect(surface, (177, 53, 42), m.attack_rect, 2)
+            pygame.draw.line(surface, (224, 187, 119), (m.attack_lane - 40, 400),
+                             (m.attack_lane + 40, 400), 5)
+    elif m.kind == "laundress":
+        # A tall sheet shroud with seam-like ribs and a blind porcelain face.
+        add_glow(surface, cx, r.top + 12, 30, (88, 65, 68))
+        smooth_polygon(surface, (50, 43, 44), [(cx - 10, r.top + 2), (cx + 10, r.top + 2),
+                           (cx + 27, r.top + 25), (cx + 22, by), (cx - 23, by), (cx - 27, r.top + 25)])
+        smooth_polygon(surface, (146, 130, 123), [(cx - 10, r.top + 2), (cx + 10, r.top + 2),
+                           (cx + 27, r.top + 25), (cx + 22, by), (cx - 23, by), (cx - 27, r.top + 25)], 2)
+        smooth_ellipse(surface, (185, 174, 161), (cx - 11, r.top + 7, 22, 28))
+        pygame.draw.line(surface, (37, 31, 33), (cx, r.top + 10), (cx, r.top + 31), 2)
+        for side in (-1, 1):
+            pygame.draw.line(surface, (116, 99, 96), (cx + side * 14, r.top + 31),
+                             (cx + side * 18, by - 4), 2)
+        if m.state == "linen_warning":
+            for x in (m.attack_lane, m.attack_lane2):
+                pygame.draw.line(surface, (190, 156, 145), (x - 49, 104), (x - 44, 386), 2)
+                pygame.draw.line(surface, (190, 156, 145), (x + 49, 104), (x + 44, 386), 2)
+        elif m.state == "sweep":
+            pygame.draw.rect(surface, (184, 147, 139), m.attack_rect, 2)
+            pygame.draw.line(surface, (213, 199, 188), (m.attack_lane, 104), (m.attack_lane, 390), 3)
+    elif m.kind == "stoker":
+        # An original boiler apparition: a charred, elongated body with an uneven vent crown.
+        # The heat is suggested through cracks and steam, rather than copying another character.
+        add_glow(surface, cx, r.top + 28, 45, (174, 51, 22))
+        body = [(cx - 18, r.top + 10), (cx + 16, r.top + 7), (cx + 25, r.top + 34),
+                (cx + 20, by), (cx - 19, by), (cx - 25, r.top + 34)]
+        smooth_polygon(surface, (35, 27, 26), body)
+        pygame.draw.polygon(surface, (100, 54, 38), body, 2)
+        for i, height in enumerate((17, 31, 22, 36, 15)):
+            vx = cx - 18 + i * 9
+            pygame.draw.line(surface, (31, 24, 24), (vx, r.top + 15), (vx - 2, r.top - height), 4)
+            pygame.draw.line(surface, (137, 60, 37), (vx + 1, r.top + 20), (vx, r.top + 10), 1)
+        # A recessed furnace slit, with a hot core that pulses during its pressure tell.
+        smooth_ellipse(surface, (8, 7, 8), (cx - 12, r.top + 23, 24, 23))
+        pygame.draw.ellipse(surface, (213, 85, 38) if m.state in ("pressure_warning", "vent") else (111, 52, 35),
+                            (cx - 6, r.top + 29, 12, 10), 2)
+        for side in (-1, 1):
+            pygame.draw.line(surface, (47, 35, 32), (cx + side * 14, r.top + 34),
+                             (cx + side * 30, by - 6), 5)
+        if m.state == "pressure_warning":
+            pygame.draw.rect(surface, (227, 119, 57), (m.attack_lane - 40, 417, 80, 28), 2)
+            pygame.draw.line(surface, (246, 151, 79), (m.attack_lane, 408),
+                             (m.attack_lane, 365), 3)
+        elif m.state == "vent":
+            pygame.draw.rect(surface, (245, 111, 53), m.attack_rect, 2)
+            for dx in (-18, 0, 18):
+                pygame.draw.line(surface, (255, 176, 93), (m.attack_lane + dx, 438),
+                                 (m.attack_lane + dx - 5, 190), 3)
+    elif m.kind == "index_boss":
+        # A filing cabinet that has grown a clerk's limbs and a numbered seal for a head.
+        add_glow(surface, cx, r.top + 18, 34, (39, 93, 105))
+        pygame.draw.rect(surface, (35, 45, 48), (cx - 24, r.top + 8, 48, 50), border_radius=2)
+        pygame.draw.rect(surface, (114, 148, 148), (cx - 24, r.top + 8, 48, 50), 2)
+        for row in range(3):
+            yy = r.top + 19 + row * 13
+            pygame.draw.line(surface, (133, 163, 155), (cx - 16, yy), (cx + 16, yy), 1)
+            pygame.draw.circle(surface, (204, 194, 154), (cx + 16, yy), 2)
+        pygame.draw.line(surface, (87, 111, 108), (cx - 14, r.top + 58), (cx - 20, by + 8), 4)
+        pygame.draw.line(surface, (87, 111, 108), (cx + 14, r.top + 58), (cx + 20, by + 8), 4)
+        if m.state in ("record_warning", "second_warning"):
+            x = m.attack_lane
+            pygame.draw.line(surface, (190, 63, 58), (x - 28, 428), (x + 28, 428), 2)
+            pygame.draw.rect(surface, (190, 63, 58), (x - 54, 390, 108, 66), 1)
+        elif m.state == "stamp":
+            pygame.draw.rect(surface, (215, 65, 60), m.attack_rect, 2)
+            pygame.draw.line(surface, (235, 84, 68), (m.attack_lane - 23, 398), (m.attack_lane + 23, 444), 3)
+            pygame.draw.line(surface, (235, 84, 68), (m.attack_lane + 23, 398), (m.attack_lane - 23, 444), 3)
+    else:  # original
+        # A faceless negative silhouette framed by repeated film cells; its echo marks are its attack.
+        add_glow(surface, cx, r.top + 20, 48, (103, 37, 73))
+        pygame.draw.polygon(surface, (16, 13, 20), [(cx - 17, r.top + 2), (cx + 17, r.top + 2),
+                           (cx + 29, r.top + 28), (cx + 25, by), (cx - 25, by), (cx - 29, r.top + 28)])
+        pygame.draw.polygon(surface, (126, 65, 99), [(cx - 17, r.top + 2), (cx + 17, r.top + 2),
+                           (cx + 29, r.top + 28), (cx + 25, by), (cx - 25, by), (cx - 29, r.top + 28)], 2)
+        pygame.draw.ellipse(surface, (5, 5, 8), (cx - 13, r.top + 7, 26, 31))
+        for side in (-1, 1):
+            pygame.draw.line(surface, (157, 75, 114), (cx + side * 14, r.top + 29),
+                             (cx + side * 24, by - 8), 2)
+        if m.state in ("record", "echo_warning"):
+            for idx, x in enumerate(m.echo_positions):
+                alpha = (idx + 1) * 40
+                pygame.draw.line(surface, (min(255, 125 + alpha), 68, 115),
+                                 (x - 42, 430), (x + 42, 430), 2)
+        elif m.state == "replay":
+            pygame.draw.rect(surface, (206, 69, 121), m.attack_rect, 2)
+            for offset in (-36, -18, 0, 18, 36):
+                pygame.draw.line(surface, (184, 59, 104), (m.attack_lane + offset, 412),
+                                 (m.attack_lane + offset + 12, 450), 2)
+
+
+def _draw_boss_ink(surface, m, frame):
+    """Compatibility wrapper for the animated, hand-drawn boss model."""
+    if m.defeated or (m.kind == "doorstalker" and m.state not in ("manifest", "exposed")):
+        return
+    r = m.rect
+    height = clamp(int(max(m.size, r.height) * 2.65), 230, 345)
+    width = max(1, int(height * 0.58))
+    model = pygame.Rect(r.centerx - width // 2, r.bottom - height, width, height)
+    _draw_animated_boss_model(surface, m.kind, model, frame, m.state)
+
+
+def _draw_boss_telegraph(surface, m, frame, player):
+    """Keep boss attack tells visible while the old geometric character drawings are retired."""
+    if m.defeated or (m.kind == "doorstalker" and m.state in ("hidden", "cooldown")):
+        return
+    r = m.rect
+    red = (157, 53, 50)
+    bone = (197, 186, 161)
+    dim = (94, 75, 72)
+
+    def lane(x, color=red, y0=392, y1=454):
+        x = int(x)
+        pygame.draw.line(surface, color, (x, y0), (x, y1), 2)
+        for yy in range(y0 + 8, y1, 13):
+            half = 4 if (yy // 13) % 2 else 7
+            pygame.draw.line(surface, dim, (x - half, yy), (x + half, yy + 2), 1)
+        pygame.draw.line(surface, color, (x - 9, y1), (x + 9, y1), 2)
+
+    def hazard(rect, color=red):
+        if rect is None:
+            return
+        box = pygame.Rect(rect)
+        pygame.draw.rect(surface, (37, 22, 26), box)
+        pygame.draw.rect(surface, color, box, 2)
+        old_clip = surface.get_clip()
+        surface.set_clip(box.clip(old_clip))
+        for offset in range(box.left - box.height, box.right, 16):
+            pygame.draw.line(surface, (91, 48, 49), (offset, box.bottom),
+                             (offset + box.height, box.top), 1)
+        surface.set_clip(old_clip)
+
+    if m.kind == "beamer":
+        if m.state == "telegraph":
+            y = int(clamp(m.beam_y, 24, H - 24))
+            for x in range(BEAM_SAFE_LANE, W - BEAM_SAFE_LANE, 24):
+                pygame.draw.line(surface, red, (x, y), (x + 12, y), 2)
+            pygame.draw.circle(surface, bone, (int(m.x + m.size / 2), y), 5, 1)
+        elif m.state == "beam":
+            beam = m.beam_rect
+            if beam is not None:
+                hazard(beam, bone)
+                pygame.draw.line(surface, (220, 209, 181), (beam.left, beam.centery),
+                                 (beam.right, beam.centery), 1)
+    elif m.kind == "summoner" and m.state in ("warning", "appeal_warning", "sentence"):
+        if m.state == "appeal_warning":
+            aim = math.atan2(player.centery - r.centery, player.centerx - r.centerx)
+            for offset in (-0.32, 0.0, 0.32):
+                angle = aim + offset
+                end = (r.centerx + int(math.cos(angle) * 64),
+                       r.centery + int(math.sin(angle) * 64))
+                pygame.draw.line(surface, dim, r.center, end, 1)
+        else:
+            x = int(getattr(m, "verdict_x", player.centerx))
+            y = int(getattr(m, "verdict_y", player.bottom))
+            pulse = 1 + int(2 * (0.5 + 0.5 * math.sin(frame * 0.65)))
+            pygame.draw.ellipse(surface, red, (x - 50, y - 8, 100, 16), pulse)
+            pygame.draw.line(surface, dim, (x - 40, y), (x + 40, y), 1)
+            pygame.draw.line(surface, red, (x, y - 13), (x, y + 13), 1)
+            if m.state == "sentence":
+                hazard(m.attack_rect, red)
+    elif m.kind in ("guardian", "secret_boss") and m.state in ("windup", "slam", "recoil"):
+        pulse = 0.5 + 0.5 * math.sin(frame * 0.7)
+        span = int(35 + pulse * 16)
+        pygame.draw.arc(surface, bone if m.state == "slam" else dim,
+                        (r.centerx - span, r.bottom - 12, span * 2, 22), math.pi, math.tau, 2)
+        if m.state == "slam":
+            for side in (-1, 1):
+                pygame.draw.line(surface, red, (r.centerx + side * 20, r.bottom - 9),
+                                 (r.centerx + side * 54, r.bottom - 1), 2)
+    elif m.kind in ("porter", "laundress", "stoker"):
+        if m.state == "door_warning":
+            lane(m.attack_lane, bone)
+            pygame.draw.line(surface, dim, (m.attack_lane - 43, 430), (m.attack_lane + 43, 430), 1)
+        elif m.state == "linen_warning":
+            for x in (m.attack_lane, m.attack_lane2):
+                pygame.draw.line(surface, dim, (x - 42, 104), (x - 35, 390), 2)
+                pygame.draw.line(surface, bone, (x, 104), (x, 390), 1)
+                pygame.draw.line(surface, dim, (x + 42, 104), (x + 35, 390), 2)
+        elif m.state == "pressure_warning":
+            lane(m.attack_lane, (184, 100, 66))
+        elif m.state in ("slam", "sweep", "vent"):
+            hazard(m.attack_rect, bone if m.state == "sweep" else red)
+            if m.state == "vent":
+                for dx in (-17, 0, 17):
+                    pygame.draw.line(surface, (190, 111, 70), (m.attack_lane + dx, 440),
+                                     (m.attack_lane + dx - 3, 330), 1)
+    elif m.kind == "index_boss":
+        if m.state in ("record_warning", "second_warning"):
+            lane(m.attack_lane if m.state == "record_warning" else m.attack_lane2)
+        elif m.state == "stamp":
+            hazard(m.attack_rect)
+    elif m.kind == "original":
+        if m.state in ("record", "echo_warning"):
+            for index, x in enumerate(m.echo_positions):
+                lane(x, (132 + index * 18, 57, 79), y0=421, y1=452)
+        elif m.state == "replay":
+            hazard(m.attack_rect, (172, 67, 113))
+    elif m.kind == "warden" and m.phase == 2 and m.aligned and m.cooldown < 20:
+        pulse = 7 + int(3 * (0.5 + 0.5 * math.sin(frame * 0.55)))
+        pygame.draw.circle(surface, red, (r.centerx, r.top + 22), pulse, 1)
+        pygame.draw.line(surface, bone, (r.centerx - 4, r.top + 22),
+                         (r.centerx + 4, r.top + 22), 1)
 
 
 def draw_monster(surface, m, frame, player):
-    {"patroller": _patroller, "flyer": _flyer, "chaser": _chaser, "shooter": _shooter,
+    if not getattr(m, "defeated", False):
+        _draw_character_atmosphere(surface, m, frame)
+    if m.kind in BOSS_MODEL_KINDS:
+        _draw_boss_telegraph(surface, m, frame, player)
+        art_h = clamp(int(max(m.size, m.rect.height) * 3.25), 220, 360)
+        art_w = int(art_h * 0.58)
+        art_rect = pygame.Rect(m.rect.centerx - art_w // 2, m.rect.bottom - art_h, art_w, art_h)
+        _draw_animated_boss_model(surface, m.kind, art_rect, frame, getattr(m, "state", "idle"),
+                                  _visual_phase(m))
+    else:
+        {"patroller": _patroller, "flyer": _flyer, "chaser": _chaser, "shooter": _shooter,
      "lurker": _lurker, "crawler": _crawler,
-     "doorstalker": _doorstalker, "beamer": _beamer, "summoner": _summoner,
-     "guardian": _guardian, "warden": _warden, "secret_boss": _witness,
-     "statue": _unmoored}.get(m.kind, _patroller)(surface, m, frame, player)
+     "collector": _collector,
+         "seamstress": _seamstress, "pressureman": _pressureman, "index": _index,
+         "statue": _unmoored}.get(m.kind, _patroller)(surface, m, frame, player)
+        _draw_mob_analog_finish(surface, m, frame, player)
     if getattr(m, "is_copy", False) and not m.defeated:
-        # Designation 05 is almost the same picture, but its color channels cannot agree.
+        # Designation 05 carries a steady registration echo; it no longer flashes every few frames.
         r = m.rect
-        if frame % 3 != 0:
-            pygame.draw.rect(surface, (95, 25, 35), r.inflate(4, 4).move(2, 0), 1)
-            pygame.draw.rect(surface, (28, 91, 105), r.inflate(2, 2).move(-2, 0), 1)
+        phase = _visual_phase(m)
+        dx = 1 if math.sin(phase) >= 0 else -1
+        pygame.draw.rect(surface, (75, 34, 39), r.inflate(3, 3).move(dx, 0), 1)
+        pygame.draw.rect(surface, (35, 72, 77), r.inflate(1, 1).move(-dx, 0), 1)
         pygame.draw.line(surface, (190, 206, 214), (r.left - 2, r.centery), (r.left + 3, r.centery), 1)
+
+
+def _draw_character_atmosphere(surface, m, frame):
+    """Low-contrast bounced light anchors each hand-drawn character in the room."""
+    r = m.rect
+    colors = {
+        "patroller": (116, 110, 129), "flyer": (83, 71, 108), "chaser": (104, 38, 48),
+        "shooter": (54, 87, 72), "lurker": (115, 77, 48), "crawler": (91, 61, 57),
+        "collector": (126, 91, 53), "seamstress": (115, 62, 68),
+        "pressureman": (166, 89, 46), "index": (59, 112, 123),
+        "statue": (123, 125, 119), "doorstalker": (117, 65, 45),
+        "beamer": (52, 109, 127), "summoner": (132, 86, 67),
+        "guardian": (128, 110, 75), "warden": (142, 39, 57),
+        "secret_boss": (127, 105, 69), "guide_boss": (105, 43, 61),
+        "porter": (142, 96, 43), "laundress": (120, 92, 98),
+        "stoker": (179, 63, 31), "index_boss": (53, 120, 136), "original": (146, 45, 108),
+    }
+    color = colors.get(m.kind, (91, 65, 72))
+    pulse = 0.5 + 0.5 * math.sin(frame * 0.035 + _visual_phase(m))
+    radius = int(clamp(max(r.w, r.h) * (0.58 + pulse * 0.08), 16, 78))
+    if getattr(m, "state", "") in ("warning", "windup", "telegraph", "appeal_warning", "record_warning",
+                                     "door_warning", "linen_warning", "pressure_warning", "attack", "slam",
+                                     "vent", "beam", "sentence", "replay"):
+        color = mix(color, (207, 52, 48), 0.22)
+        radius += 5
+    add_glow(surface, r.centerx, r.centery, radius, color)
+    if m.kind not in ("flyer", "shooter", "crawler"):
+        shadow_w = max(14, int(r.w * 0.85))
+        smooth_ellipse(surface, (5, 4, 7),
+                       (r.centerx - shadow_w // 2, r.bottom - 3, shadow_w, max(4, r.h // 8)))
+
+
+def _draw_animated_boss_model(surface, kind, rect, frame, state="idle", phase_offset=None):
+    """Draw a tall, hand-built boss model with an animated silhouette and material details."""
+    r = pygame.Rect(rect)
+    if r.w <= 0 or r.h <= 0:
+        return
+    palettes = {
+        "doorstalker": ((25, 17, 17), (113, 73, 48), (190, 145, 80)),
+        "beamer": ((30, 31, 35), (102, 98, 85), (191, 57, 50)),
+        "summoner": ((24, 20, 24), (101, 84, 66), (195, 160, 107)),
+        "guardian": ((28, 27, 30), (109, 99, 80), (208, 182, 123)),
+        "warden": ((27, 15, 23), (106, 45, 60), (205, 73, 84)),
+        "secret_boss": ((18, 18, 22), (87, 83, 75), (177, 151, 104)),
+        "guide_boss": ((17, 15, 20), (52, 45, 55), (191, 49, 69)),
+        "porter": ((28, 24, 20), (112, 84, 52), (190, 152, 88)),
+        "laundress": ((35, 30, 31), (130, 112, 108), (202, 182, 169)),
+        "stoker": ((31, 20, 18), (116, 54, 39), (239, 112, 54)),
+        "index_boss": ((21, 31, 34), (75, 106, 108), (163, 193, 184)),
+        "original": ((17, 13, 22), (89, 45, 73), (206, 82, 139)),
+    }
+    shadow, hide, accent = palettes.get(kind, ((20, 18, 22), (90, 74, 68), (175, 130, 95)))
+    if phase_offset is None:
+        phase_offset = (sum((index + 1) * ord(char) for index, char in enumerate(kind)) % 997) / 997.0 * math.tau
+    sx, sy = r.w / 100.0, r.h / 300.0
+    settled = state in ("slam", "sentence", "replay", "vent", "strike")
+    breath = math.sin(frame * 0.052 + phase_offset)
+    bob = breath * (0.8 if settled else 2.0)
+    sway = math.sin(frame * 0.038 + phase_offset) * (1.8 if settled else 3.2)
+
+    def p(x, y):
+        return int(r.centerx + x * sx), int(r.bottom - y * sy + bob)
+
+    def poly(points, color, width=0):
+        pts = [p(x, y) for x, y in points]
+        smooth_polygon(surface, color, pts, max(1, int(width * min(sx, sy))) if width else 0)
+
+    def line(points, color, width=2):
+        pygame.draw.lines(surface, color, False, [p(x, y) for x, y in points],
+                          max(1, int(width * min(sx, sy))))
+
+    # A distinct silhouette per boss, with a low contact shadow to anchor its scale.
+    pygame.draw.ellipse(surface, (5, 4, 7), (r.centerx - r.w // 3, r.bottom - 5, r.w * 2 // 3, 10))
+    if kind == "doorstalker":
+        body = [(-29, 0), (-25, 230), (-19, 283), (17, 283), (25, 230), (30, 0)]
+        head = pygame.Rect(*p(-18, 286), max(2, int(36*sx)), max(2, int(50*sy)))
+        seam_color = (77, 48, 39)
+    elif kind == "beamer":
+        body = [(-29, 0), (-25, 176), (-22, 230), (-33, 249), (-18, 263), (19, 263), (34, 245), (24, 225), (29, 0)]
+        head = pygame.Rect(*p(-22, 270), max(2, int(44*sx)), max(2, int(45*sy)))
+        seam_color = (131, 121, 100)
+    elif kind == "summoner":
+        body = [(-43, 0), (-34, 72), (-28, 191), (-18, 236), (-13, 264), (13, 264), (19, 236), (29, 191), (39, 0)]
+        head = pygame.Rect(*p(-15, 269), max(2, int(30*sx)), max(2, int(42*sy)))
+        seam_color = (162, 138, 98)
+    elif kind == "guardian":
+        body = [(-37, 0), (-31, 211), (-24, 260), (-28, 278), (0, 295), (28, 278), (24, 260), (31, 211), (37, 0)]
+        head = pygame.Rect(*p(-25, 278), max(2, int(50*sx)), max(2, int(55*sy)))
+        seam_color = (148, 132, 102)
+    elif kind == "warden":
+        body = [(-37, 0), (-25, 204), (-14, 252), (0, 273), (18, 253), (29, 204), (38, 0)]
+        head = pygame.Rect(*p(-17, 276), max(2, int(34*sx)), max(2, int(48*sy)))
+        seam_color = (155, 55, 72)
+    elif kind == "secret_boss":
+        body = [(-36, 0), (-30, 226), (-27, 261), (-18, 283), (18, 283), (27, 261), (30, 226), (36, 0)]
+        head = pygame.Rect(*p(-25, 285), max(2, int(50*sx)), max(2, int(48*sy)))
+        seam_color = (151, 134, 104)
+    elif kind == "porter":
+        body = [(-43, 0), (-40, 194), (-34, 233), (-24, 259), (24, 259), (34, 233), (40, 194), (43, 0)]
+        head = pygame.Rect(*p(-17, 269), max(2, int(34*sx)), max(2, int(42*sy)))
+        seam_color = (169, 129, 71)
+    elif kind == "laundress":
+        body = [(-22, 0), (-31, 97), (-27, 208), (-18, 249), (-10, 286), (10, 286), (18, 249), (28, 208), (31, 97), (21, 0)]
+        head = pygame.Rect(*p(-14, 290), max(2, int(28*sx)), max(2, int(43*sy)))
+        seam_color = (176, 158, 149)
+    elif kind == "stoker":
+        body = [(-29, 0), (-28, 179), (-23, 222), (-32, 252), (-20, 277), (-12, 252), (-4, 292), (4, 258), (17, 281), (21, 245), (31, 219), (27, 0)]
+        head = pygame.Rect(*p(-14, 274), max(2, int(28*sx)), max(2, int(37*sy)))
+        seam_color = (207, 83, 43)
+    elif kind == "index_boss":
+        body = [(-32, 0), (-26, 207), (-30, 230), (-24, 270), (24, 270), (30, 230), (25, 207), (32, 0)]
+        head = pygame.Rect(*p(-27, 276), max(2, int(54*sx)), max(2, int(57*sy)))
+        seam_color = (130, 169, 164)
+    elif kind == "guide_boss":
+        body = [(-27, 0), (-24, 185), (-20, 241), (-26, 267), (-18, 282), (0, 296),
+                (18, 282), (26, 267), (20, 241), (24, 185), (28, 0)]
+        head = pygame.Rect(*p(-20, 280), max(2, int(40*sx)), max(2, int(50*sy)))
+        seam_color = (153, 52, 70)
+    else:  # original
+        body = [(-28, 0), (-25, 226), (-19, 259), (-23, 281), (0, 300), (23, 281), (19, 259), (25, 226), (29, 0)]
+        head = pygame.Rect(*p(-20, 282), max(2, int(40*sx)), max(2, int(50*sy)))
+        seam_color = (183, 65, 123)
+    body = [(x + (sway if abs(x) < 25 else 0), y) for x, y in body]
+    poly(body, shadow)
+    poly(body, hide, 2.5)
+    # Inset planes create shoulder, rib cage, and coat volume instead of a flat cutout.
+    inner = [(-19, 222), (-13, 252), (-8, 263), (8, 263), (14, 250), (19, 222),
+             (16, 131), (12, 75), (0, 57), (-13, 76), (-17, 136)]
+    poly(inner, mix(hide, shadow, 0.34))
+    line([(-18, 220), (-10, 209), (0, 215), (11, 207), (18, 219)], seam_color, 2)
+    line([(-9, 203), (-3, 184), (2, 161), (-3, 135), (4, 109), (0, 76)],
+         mix(seam_color, shadow, 0.25), 2)
+    # Worn seams and broken stitch marks catch the room light as the body sways.
+    for seam_y in (186, 154, 121, 88):
+        offset = math.sin(frame * .04 + phase_offset + seam_y * 0.01) * 1.3
+        line([(-14, seam_y), (-7 + offset, seam_y - 3), (2, seam_y), (13, seam_y - 4)],
+             mix(seam_color, shadow, 0.45), 1)
+    smooth_ellipse(surface, shadow, head)
+    smooth_ellipse(surface, seam_color, head, max(1, int(3 * min(sx, sy))))
+
+    # Shoulder and arm joints change pose during attack states instead of freezing as a portrait.
+    anticipation = state in ("warning", "telegraph", "windup", "appeal_warning", "record_warning",
+                             "door_warning", "linen_warning", "pressure_warning", "echo_warning")
+    committed = state in ("slam", "sentence", "replay", "beam", "vent", "strike", "lunging", "dash")
+    recoil = state in ("exposed", "stunned", "recoil", "recovery")
+    lift = 20 if anticipation else -7 if recoil else 0
+    strike = 30 if committed else 0
+    for side in (-1, 1):
+        shoulder = (side * 19, 225)
+        elbow = (side * (31 + lift // 3 + (6 if committed else 0)),
+                 170 + math.sin(frame * .055 + phase_offset + side * 1.4) * (7 if not settled else 2.5) + lift)
+        wrist = (side * (25 + strike // 2 + (9 if committed and side == 1 else 0)), 78 + strike)
+        line([shoulder, elbow, wrist], shadow, 9)
+        line([shoulder, elbow, wrist], mix(hide, shadow, 0.32), 5)
+        line([shoulder, elbow], mix(seam_color, hide, 0.25), 1)
+        for finger in (-1, 0, 1):
+            line([wrist, (wrist[0] + side * (7 + finger * 3), wrist[1] - 13 - abs(finger) * 3)], hide, 2)
+        pygame.draw.circle(surface, seam_color, p(*elbow), max(2, int(4*sx)))
+
+    # Uneven, jointed legs make the towering bodies feel able to advance, recoil, and lunge.
+    gait = math.sin(frame * 0.095 + phase_offset) * 5 if state not in ("slam", "sentence", "replay") else 0
+    for side in (-1, 1):
+        hip = (side * 10, 54)
+        knee = (side * (12 + gait * side), 27 + abs(gait) // 3)
+        ankle = (side * (14 - gait * side), 7)
+        line([hip, knee, ankle], shadow, 10)
+        line([hip, knee, ankle], seam_color, 1)
+        line([(ankle[0] - side * 7, 5), (ankle[0] + side * 6, 5)], hide, 3)
+
+    # Face details, surface seams and hanging artifacts make the silhouette readable in darkness.
+    head_c = head.center
+    if kind == "beamer":
+        pygame.draw.circle(surface, (8, 8, 10), head.center, max(3, int(14*sx)))
+        pygame.draw.circle(surface, accent if state in ("telegraph", "beam") else seam_color,
+                           head.center, max(2, int(8*sx)), max(1, int(2*sx)))
+        for side, rot in ((-1, 1), (1, -1)):
+            reel = p(side * 27, 286)
+            pygame.draw.circle(surface, seam_color, reel, max(3, int(8*sx)), max(1, int(2*sx)))
+            angle = frame * .08 * rot
+            pygame.draw.line(surface, seam_color, reel,
+                             (reel[0] + int(math.cos(angle)*6*sx), reel[1] + int(math.sin(angle)*6*sy)), 1)
+    elif kind == "summoner":
+        # The Counsel wears a ruined barrister's collar; the wig is a mass of tight curls,
+        # while one sleeve ends in a hanging, gavel-shaped arm.
+        smooth_ellipse(surface, (8, 6, 9), head.inflate(-int(8*sx), -int(10*sy)))
+        for side in (-1, 1):
+            for curl in range(3):
+                cp = p(side * (18 + curl * 2), 293 - curl * 7)
+                smooth_ellipse(surface, mix(hide, (162, 150, 135), 0.25),
+                               (cp[0] - max(2, int(4*sx)), cp[1] - max(2, int(4*sy)),
+                                max(4, int(8*sx)), max(4, int(8*sy))))
+            smooth_ellipse(surface, accent, (p(side * 7 - 1, 291)[0], p(0, 291)[1],
+                                               max(2, int(4*sx)), max(2, int(3*sy))))
+        # Split lapels and a torn neck tab distinguish a court robe from the other long coats.
+        poly([(-18, 246), (-8, 225), (0, 237), (-2, 201)], seam_color)
+        poly([(18, 246), (8, 225), (0, 237), (2, 201)], mix(seam_color, hide, 0.25))
+        line([(-5, 231), (0, 210), (5, 231)], (177, 165, 139), 2)
+        # Gavel arm raises on a ruling and drops on the sentence.
+        gavel_y = 92 + (18 if anticipation else -22 if committed else math.sin(frame * 0.052 + phase_offset) * 3)
+        line([(20, 204), (31, 148), (34, gavel_y + 13)], shadow, 8)
+        line([(20, 204), (31, 148), (34, gavel_y + 13)], seam_color, 3)
+        line([(24, gavel_y + 13), (44, gavel_y + 13)], accent, 5)
+        line([(39, gavel_y + 7), (39, gavel_y + 19)], accent, 3)
+    elif kind == "guardian":
+        for x in (-17, -7, 7, 17):
+            line([(x, 274), (x, 233)], seam_color, 4)
+        for y in (249, 263):
+            line([(-22, y), (22, y)], seam_color, 2)
+        for y in (285, 296, 307):
+            pygame.draw.circle(surface, accent, p(0, y), max(1, int(2*sx)))
+    elif kind == "warden":
+        pygame.draw.ellipse(surface, (6, 4, 8), head.inflate(-int(8*sx), -int(8*sy)))
+        eye_y = head.centery
+        pygame.draw.line(surface, accent, (head.left + 4, eye_y), (head.right - 4, eye_y), max(1, int(3*sx)))
+        for side in (-1, 1):
+            line([(side*10, 280), (side*21, 298), (side*30, 286)], seam_color, 2)
+        for y in (50, 82, 114):
+            line([(-20, y), (0, y - 7), (20, y)], (68, 33, 45), 1)
+    elif kind == "secret_boss":
+        pygame.draw.rect(surface, (7, 8, 9), head.inflate(-int(8*sx), -int(8*sy)))
+        pygame.draw.circle(surface, accent, head.center, max(2, int(5*sx)), 1)
+        for y in (220, 184, 148):
+            line([(-20, y), (19, y)], seam_color, 1)
+        for side in (-1, 1):
+            line([(side*27, 252), (side*37, 279), (side*28, 294)], seam_color, 2)
+    elif kind == "porter":
+        pygame.draw.ellipse(surface, (5, 5, 6), head.inflate(-int(8*sx), -int(10*sy)))
+        line([(-21, 248), (0, 232), (21, 248)], accent, 3)
+        for i in range(4):
+            line([(27, 213 - i*13), (40 + (i%2)*3, 213 - i*13)], accent, 2)
+            pygame.draw.circle(surface, accent, p(40 + (i%2)*3, 213 - i*13), max(1, int(3*sx)), 1)
+    elif kind == "laundress":
+        pygame.draw.ellipse(surface, (8, 7, 8), head.inflate(-int(9*sx), -int(9*sy)))
+        line([(0, 286), (0, 247)], shadow, 4)
+        for side in (-1, 1):
+            line([(side*8, 219), (side*17, 104), (side*19, 23)], seam_color, 2)
+        for y in (78, 129, 180):
+            line([(-23, y), (23, y-4)], (77, 64, 65), 1)
+    elif kind == "stoker":
+        pygame.draw.ellipse(surface, (7, 5, 5), head.inflate(-int(7*sx), -int(9*sy)))
+        core = accent if state in ("pressure_warning", "vent") else seam_color
+        pygame.draw.ellipse(surface, core, pygame.Rect(head.centerx-int(5*sx), head.centery-int(11*sy),
+                                                         max(2,int(10*sx)), max(2,int(20*sy))), 2)
+        for i in range(5):
+            x = -25 + i*12
+            flame_y = 295 + math.sin(frame * .10 + phase_offset + i) * 3
+            line([(x, 270), (x - 2, flame_y)], accent, 2)
+    elif kind == "index_boss":
+        for y in (286, 300, 314):
+            line([(-19, y), (19, y)], seam_color, 2)
+            pygame.draw.circle(surface, accent, p(17, y), max(1, int(2*sx)))
+        pygame.draw.rect(surface, (7, 9, 11), head.inflate(-int(8*sx), -int(10*sy)), 1)
+    elif kind == "original":
+        pygame.draw.ellipse(surface, (4, 3, 7), head.inflate(-int(8*sx), -int(8*sy)))
+        pygame.draw.line(surface, accent, (head.left+5, head.centery), (head.right-5, head.centery), max(1,int(3*sx)))
+        for offset in (-16, -8, 8, 16):
+            dx = math.sin(frame * .11 + phase_offset + offset) * 2
+            pygame.draw.line(surface, (min(255, accent[0]+20), accent[1], accent[2]),
+                             p(offset+dx, 212), p(offset-dx, 38), 1)
+    elif kind == "guide_boss":
+        # Familiar Guide: a closed hood and layered coat; the red fissures appear only
+        # once the cutscene corruption begins or the fight reaches its attack pose.
+        pygame.draw.ellipse(surface, (4, 4, 7), head.inflate(-int(7*sx), -int(8*sy)))
+        hood_edge = (132, 116, 112) if state not in ("attack", "corrupted") else accent
+        pygame.draw.arc(surface, hood_edge, head.inflate(-int(2*sx), -int(2*sy)), 0.15, math.pi - 0.15,
+                        max(1, int(3*sx)))
+        line([(-14, 238), (0, 214), (15, 238)], (107, 99, 100), 2)
+        line([(-15, 177), (-4, 126), (-10, 64)], (71, 64, 72), 2)
+        line([(15, 177), (4, 126), (10, 64)], (71, 64, 72), 2)
+        for side in (-1, 1):
+            line([(side*18, 224), (side*31, 171), (side*23, 102)], seam_color, 2)
+        if state in ("attack", "corrupted"):
+            for side in (-1, 1):
+                line([(side*3, 281), (side*8, 265), (side*2, 247)], accent, 2)
+            pygame.draw.line(surface, accent, (head.left + 6, head.centery),
+                             (head.right - 5, head.centery + 2), max(1, int(2*sx)))
+    else:  # doorstalker
+        pygame.draw.ellipse(surface, (4, 4, 5), head.inflate(-int(8*sx), -int(11*sy)))
+        pygame.draw.circle(surface, accent if state == "exposed" else seam_color,
+                           (head.centerx, head.centery), max(2, int(3*sx)))
+        for y in (195, 164, 133, 102, 71):
+            line([(-20, y), (20, y + (y%2)*2)], (58, 39, 34), 1)
+
+    # Sparse scratches, pinholes, and tape tears keep the clean geometry from reading as a toy.
+    for i in range(7):
+        sx0 = -18 + ((i * 13 + int(frame * .3)) % 37)
+        sy0 = 72 + ((i * 31) % 145)
+        scratch = mix(seam_color, hide, 0.62 if i % 2 else 0.28)
+        line([(sx0, sy0), (sx0 + (i % 3) - 1, sy0 - 7 - i % 4)], scratch, 1)
+    if frame % 17 < 2:
+        tear_y = 98 + (frame * 7) % 145
+        pygame.draw.line(surface, accent, p(-27, tear_y), p(25, tear_y + 2), 1)
+
+    if state in ("slam", "sentence", "replay", "vent", "beam") and frame % 5 < 2:
+        pygame.draw.line(surface, accent, p(-42, 222), p(42, 216), 2)
+
+
+def _draw_mob_analog_finish(surface, m, frame, player):
+    """Add restrained anatomy, material wear, and unnatural motion cues to regular mobs."""
+    if m.defeated:
+        return
+    r = m.rect
+    cx, cy = r.center
+    visual_phase = _visual_phase(m)
+    phase = (frame + int(visual_phase * 19)) % 36
+    # Each common enemy gets a signature contour detail so the roster reads at a glance.
+    if m.kind == "patroller":
+        # The uniform seams are pulled off-register, like the body's old route is wearing through.
+        pygame.draw.line(surface, (104, 99, 101), (cx - 8, r.y + 15), (cx, r.y + 20), 1)
+        pygame.draw.line(surface, (104, 99, 101), (cx + 8, r.y + 15), (cx, r.y + 20), 1)
+        pygame.draw.line(surface, (28, 27, 33), (cx - 5, r.y + 21), (cx - 7, r.bottom - 7), 1)
+        pygame.draw.line(surface, (28, 27, 33), (cx + 4, r.y + 21), (cx + 7, r.bottom - 7), 1)
+        if phase < 2:
+            pygame.draw.line(surface, (222, 216, 208), (cx - 7, r.y + 7), (cx - 4, r.y + 8), 1)
+    elif m.kind == "flyer":
+        # A hanging body has a too-long spinal thread and thin, uneven arm silhouettes.
+        sway = round(math.sin(frame * 0.04 + visual_phase) * 2.5)
+        pygame.draw.line(surface, (75, 72, 86), (cx + sway, r.top + 1), (cx - sway, cy - 13), 1)
+        for side in (-1, 1):
+            pygame.draw.lines(surface, (66, 64, 77), False,
+                              [(cx + side * 5, cy - 2), (cx + side * 14, cy + 5),
+                               (cx + side * (19 + sway), cy + 16)], 1)
+        if phase < 2:
+            pygame.draw.line(surface, (175, 171, 183), (cx - 2, cy - 8), (cx + 2, cy - 8), 1)
+    elif m.kind == "chaser":
+        # Fine bone seams catch just enough light to make the folded posture legible.
+        for offset in (-5, 0, 5):
+            pygame.draw.line(surface, (61, 57, 66), (cx + offset, r.y + 18),
+                             (cx + offset * 0.6, r.y + 29), 1)
+        pygame.draw.line(surface, (73, 67, 76), (cx - 8, r.bottom - 4),
+                         (cx - 12, r.bottom), 1)
+    elif m.kind == "shooter":
+        # Give the camera a battered casing, dented lens hood, and dangling cable.
+        pygame.draw.rect(surface, (104, 98, 87), (r.x + 2, cy - 11, r.w - 4, 22), 1)
+        pygame.draw.arc(surface, (139, 117, 91), (r.x + 3, cy - 12, r.w - 6, 24), 3.2, 6.1, 1)
+        cable_x = cx + round(math.sin(frame * .04 + visual_phase) * 1.5)
+        pygame.draw.lines(surface, (49, 45, 44), False,
+                          [(r.right - 3, cy + 9), (r.right + 2, cy + 16),
+                           (r.right - 1, cy + 20)], 1)
+        pygame.draw.circle(surface, (158, 39, 37) if phase < 6 else (84, 30, 31),
+                           (cable_x, cy - 10), 1)
+    elif m.kind == "lurker":
+        # Its door face catches a narrow strip of reflected light while the seam breathes.
+        pygame.draw.line(surface, (133, 100, 70), (r.left + 4, r.top + 4),
+                         (r.left + 4, r.bottom - 4), 1)
+        pygame.draw.line(surface, (18, 13, 16), (r.centerx + 3, r.top + 8),
+                         (r.centerx + 3, r.bottom - 8), 1)
+    elif m.kind == "crawler":
+        # Extra angular joints and a taut hanging filament make the spider silhouette clearer.
+        for side in (-1, 1):
+            pygame.draw.circle(surface, (93, 80, 79), (cx + side * 14, cy + 7), 2)
+        filament_x = cx + round(math.sin(frame * .032 + visual_phase) * 2)
+        pygame.draw.line(surface, (91, 82, 79), (filament_x, 0), (filament_x, r.top + 3), 1)
+    elif m.kind == "collector":
+        # Torn canvas stitches and reaching fingers separate it from a cute little cart.
+        pygame.draw.line(surface, (151, 130, 108), (r.left + 7, r.top + 8),
+                         (r.right - 8, r.top + 8), 1)
+        for x in (r.left + 7, r.right - 8):
+            pygame.draw.line(surface, (135, 106, 89), (x, r.bottom - 13),
+                             (x - 2, r.bottom + 2), 1)
+    elif m.kind == "seamstress":
+        # Crooked shoulder silhouette and hand-like stitch marks on the dragging hem.
+        sway = round(math.sin(frame * .04 + visual_phase) * 1.5)
+        pygame.draw.line(surface, (114, 95, 94), (cx - 12, r.y + 17),
+                         (cx - 19 + sway, r.y + 30), 2)
+        pygame.draw.line(surface, (114, 95, 94), (cx + 12, r.y + 17),
+                         (cx + 18 - sway, r.y + 31), 2)
+        for x in (cx - 8, cx, cx + 8):
+            pygame.draw.line(surface, (104, 49, 54), (x, r.bottom - 7), (x - 2, r.bottom - 2), 1)
+    elif m.kind == "pressureman":
+        # A brittle gauge-glass reflection that sharpens as its vent attack approaches.
+        glow = (185, 106, 62) if m.state in ("warning", "vent") else (108, 84, 64)
+        pygame.draw.line(surface, glow, (cx - 10, r.y + 8), (cx - 7, r.y + 30), 1)
+        pygame.draw.line(surface, (45, 39, 36), (cx + 9, r.y + 13), (cx + 6, r.bottom - 3), 1)
+    elif m.kind == "index":
+        # Add a few misaligned drawer labels and a shadow seam to the filing-box creature.
+        for i, yy in enumerate((r.y + 11, r.y + 21, r.y + 31)):
+            pygame.draw.line(surface, (145, 125, 91), (cx - 3, yy), (cx + 2 + (i % 2), yy), 1)
+        pygame.draw.line(surface, (18, 16, 18), (cx, r.y + 4), (cx + 1, r.bottom - 4), 1)
+    elif m.kind == "statue":
+        # Hairline cracks split its stone body and change contrast as the stare locks on.
+        crack = (79, 79, 76) if not m.stare_frames else (205, 194, 164)
+        pygame.draw.lines(surface, crack, False,
+                          [(cx - 2, r.y + 10), (cx + 2, r.y + 16),
+                           (cx - 1, r.y + 22), (cx + 3, r.y + 29)], 1)
+    _draw_mob_attack_pose(surface, m, frame, player)
+
+
+def _draw_mob_attack_pose(surface, m, frame, player):
+    """Animate the threat itself: anticipation, committed attack, and recovery cues."""
+    r = m.rect
+    if r.w <= 0 or r.h <= 0:
+        return
+    cx, cy = r.center
+    phase = _visual_phase(m)
+    face = getattr(m, "direction", 1)
+    if m.kind in ("chaser", "shooter", "lurker", "patroller"):
+        face = 1 if player.centerx >= cx else -1
+    danger = (174, 47, 48)
+    bone = (155, 145, 132)
+
+    def limb(points, color, width=2):
+        pygame.draw.lines(surface, color, False, points, max(1, width))
+
+    def pulse_radius(base=3, span=3):
+        return round(base + (1 + math.sin(frame * 0.28 + phase)) * span / 2)
+
+    kind = m.kind
+    if kind == "patroller":
+        # Its lunge is a short, readable shoulder-first reach when it gets close.
+        close = abs(player.centerx - cx) < max(54, r.w + 18)
+        if close:
+            reach = 8 + round((1 + math.sin(frame * 0.24 + phase)) * 6)
+            limb([(cx, cy - 2), (cx + face * 9, cy + 2),
+                  (cx + face * (r.w // 2 + reach), cy + 7)], bone, 3)
+            pygame.draw.circle(surface, danger, (cx + face * (r.w // 2 + reach), cy + 7), 2)
+    elif kind == "chaser":
+        if getattr(m, "awake", False):
+            reach = 10 + round((1 + math.sin(frame * 0.32 + phase)) * 7)
+            for side in (-1, 1):
+                limb([(cx + side * 4, cy), (cx + face * 8, cy + side * 5),
+                      (cx + face * (r.w // 2 + reach), cy + side * 8)],
+                     danger if side == 1 else bone, 2)
+            if abs(player.centerx - cx) < 54:
+                pygame.draw.line(surface, danger, (cx + face * 8, cy - 2),
+                                 (cx + face * (r.w // 2 + reach + 4), cy - 5), 1)
+    elif kind == "shooter":
+        cooldown = max(0, getattr(m, "cooldown", 0))
+        interval = max(1, getattr(m, "fire_interval", 1))
+        if getattr(m, "aligned", False):
+            # Lens contracts during the final frames before a shot; the flash marks recoil.
+            ready = max(0.0, min(1.0, 1.0 - cooldown / interval))
+            radius = 2 + int(ready * 4)
+            eye = (cx, cy - 2)
+            pygame.draw.circle(surface, danger, eye, radius, 1)
+            if cooldown < 10:
+                charge = 0.42 + 0.58 * (0.5 + 0.5 * math.sin(frame * 0.35 + phase))
+                pygame.draw.line(surface, mix((120, 80, 69), (239, 201, 158), charge), (cx + face * 8, cy - 2),
+                                 (cx + face * (r.w // 2 + 9), cy - 2), 2)
+        if getattr(m, "attack_flash", 0) > 0:
+            pygame.draw.circle(surface, (238, 180, 112), (cx, cy - 2), 7, 2)
+            pygame.draw.line(surface, (240, 194, 137), (cx + face * 8, cy - 2),
+                             (cx + face * (r.w // 2 + 13), cy - 2), 2)
+    elif kind == "flyer":
+        state = getattr(m, "dive_state", "idle")
+        if state == "warning":
+            span = max(1, getattr(m, "dive_warning", 1))
+            tuck = int(7 * (1 - min(1, span / 54)))
+            for side in (-1, 1):
+                limb([(cx + side * 5, cy), (cx + side * (r.w // 2 + 8), cy - 10 + tuck)],
+                     bone, 2)
+            warning_color = mix((106, 38, 43), danger, 0.42 + 0.3 * math.sin(frame * 0.22 + phase))
+            pygame.draw.line(surface, warning_color, (cx - 8, r.bottom + 5),
+                             (cx + 8, r.bottom + 5), 2)
+        elif state == "diving":
+            for side in (-1, 1):
+                limb([(cx + side * 4, cy - 2), (cx + side * 12, cy + 10),
+                      (cx + side * 17, cy + 17)], danger, 2)
+    elif kind == "lurker":
+        state = getattr(m, "state", "idle")
+        if state in ("warning", "lunging"):
+            width = 2 if state == "warning" else 4
+            color = danger if state == "lunging" else bone
+            seam_x = cx + face * (r.w // 2 - 2)
+            spread = 4 + round((1 + math.sin(frame * 0.32 + phase)) * 4)
+            pygame.draw.line(surface, color, (seam_x, cy - 10),
+                             (seam_x + face * spread, cy), width)
+            pygame.draw.line(surface, color, (seam_x, cy + 10),
+                             (seam_x + face * spread, cy), width)
+            if state == "lunging":
+                pygame.draw.line(surface, danger, (seam_x, cy),
+                                 (seam_x + face * 16, cy), 2)
+    elif kind == "crawler":
+        state = getattr(m, "state", "idle")
+        if state == "warning":
+            lift = round((1 + math.sin(frame * 0.29 + phase)) * 4)
+            for side in (-1, 1):
+                limb([(cx + side * 4, cy - 2), (cx + side * 12, cy - 10 - lift),
+                      (cx + side * 20, cy - 18 - lift)], danger, 2)
+            pygame.draw.line(surface, danger, (cx - 5, r.bottom + 3),
+                             (cx + 5, r.bottom + 3), 2)
+        elif state == "dropping":
+            for side in (-1, 1):
+                limb([(cx, cy - 4), (cx + side * 13, cy + 2),
+                      (cx + side * 18, cy + 13)], danger, 2)
+    elif kind in ("seamstress", "pressureman", "index"):
+        state = getattr(m, "state", "idle")
+        timer = max(0, getattr(m, "timer", 0))
+        if state in ("warning", "sweep", "vent", "stamp"):
+            windup = state == "warning"
+            extension = 5 + round((1 + math.sin(frame * (0.24 if windup else 0.42) + phase)) * (5 if windup else 10))
+            color = bone if windup else danger
+            shoulder_y = r.y + 10
+            if kind == "pressureman":
+                # The pressure creature braces around its valve before venting.
+                pygame.draw.circle(surface, color, (cx, cy), pulse_radius(4, 4), 1)
+                pygame.draw.line(surface, danger if not windup else bone,
+                                 (cx - 4, cy), (cx + 4, cy - extension), 2)
+            elif kind == "index":
+                # Drawer jaws open and stamp down over the remembered lane.
+                mouth = extension + (8 if state == "stamp" else 0)
+                pygame.draw.line(surface, color, (cx - 8, cy - 5), (cx + 8, cy - 5 - mouth), 2)
+                pygame.draw.line(surface, color, (cx - 8, cy + 5), (cx + 8, cy + 5 + mouth), 2)
+            else:
+                target_x = int(getattr(m, "attack_x", player.centerx))
+                drift = max(-14, min(14, target_x - cx))
+                for side in (-1, 1):
+                    limb([(cx + side * 5, shoulder_y),
+                          (cx + drift // 2 + side * 10, cy + 2),
+                          (cx + drift + side * extension, r.bottom - 2)], color, 2)
+            if state != "warning":
+                pygame.draw.line(surface, danger, (r.left - 6, r.bottom + 2),
+                                 (r.right + 6, r.bottom + 2), 2)
+    elif kind == "statue":
+        if getattr(m, "stare_frames", 0) > 0:
+            intensity = min(255, 90 + getattr(m, "stare_frames", 0) * 2)
+            eye_color = (intensity, max(35, intensity // 4), max(35, intensity // 4))
+            pygame.draw.line(surface, eye_color, (cx - 5, cy - 3), (cx + 5, cy - 3), 2)
+            if math.sin(frame * 0.18 + phase) > -0.15:
+                pygame.draw.line(surface, eye_color, (cx - 7, cy + 3), (cx + 7, cy + 3), 1)
+    elif kind == "collector" and getattr(m, "carrying_coin", False):
+        # The stolen coin is visibly clutched to its chest while it retreats.
+        pygame.draw.circle(surface, (212, 173, 78), (cx, cy - 3), pulse_radius(2, 2))
+        limb([(cx - 7, cy + 3), (cx - 2, cy - 1), (cx + 2, cy + 3)], bone, 2)
+
+
+def draw_journal_model(surface, kind, rect, frame=0):
+    """Draw a character model for the field journal, scaled to its portrait panel."""
+    box = pygame.Rect(rect)
+    cx, floor = box.centerx, box.bottom - 8
+    scale = min(box.w / 220, box.h / 340)
+    if kind in BOSS_MODEL_KINDS:
+        h = max(1, int(box.h * .96))
+        w = max(1, int(h * .58))
+        model = pygame.Rect(cx - w // 2, floor - h, w, h)
+        _draw_animated_boss_model(surface, kind, model, frame)
+        return
+
+    def p(dx, dy):
+        return int(cx + dx * scale), int(floor - dy * scale)
+
+    def line(points, color, width=2):
+        pygame.draw.lines(surface, color, False, [p(x, y) for x, y in points], max(1, int(width * scale)))
+
+    if kind == "guide":
+        # A journal reconstruction of a voice assembled from many residents: one coat,
+        # several misaligned neck and shoulder seams, and an erased listening face.
+        silhouette = [p(-53, 0), p(-47, 214), p(-34, 274), p(-22, 316), p(24, 316),
+                      p(43, 272), p(51, 0)]
+        add_glow(surface, cx, floor - int(180 * scale), max(16, int(55 * scale)), (75, 34, 49))
+        smooth_polygon(surface, (20, 18, 23), silhouette)
+        smooth_polygon(surface, (114, 104, 101), silhouette, max(1, int(2 * scale)))
+        smooth_ellipse(surface, (12, 11, 15), (*p(-20, 304), int(40 * scale), int(58 * scale)))
+        face = pygame.Rect(p(-15, 289), (max(1, int(30 * scale)), max(1, int(44 * scale))))
+        pygame.draw.rect(surface, (139, 130, 117), face, 1)
+        for dy in (282, 263, 244, 225, 206, 187, 168, 149, 130):
+            offset = int(math.sin(frame * .08 + dy) * 3)
+            line([(-35 + offset, dy), (33 - offset, dy - 2)], (69, 65, 71), 1)
+        for side in (-1, 1):
+            line([(side * 17, 298), (side * 22, 264), (side * 15, 230),
+                  (side * 27, 195), (side * 19, 162)], (152, 139, 124), 1)
+        # A thin tape ribbon loops once around the torso, with no identifiable source face.
+        wave = [(int(math.sin(i * .65 + frame * .04) * 30), 220 - i * 9) for i in range(12)]
+        line(wave, (172, 69, 68), 1)
+        for dx in (-8, 8):
+            line([(dx, 278), (dx * 0.6, 273), (dx, 269)], (178, 170, 152), 1)
+        return
+
+    palettes = {
+        "patroller": ((43, 41, 48), (176, 169, 158)), "flyer": ((25, 24, 35), (147, 141, 160)),
+        "chaser": ((33, 29, 38), (164, 55, 56)), "shooter": ((45, 43, 42), (157, 47, 43)),
+        "lurker": ((48, 37, 29), (173, 129, 80)), "crawler": ((29, 26, 34), (171, 62, 55)),
+        "collector": ((47, 41, 35), (162, 127, 81)), "seamstress": ((51, 43, 45), (163, 130, 124)),
+        "pressureman": ((48, 41, 35), (180, 116, 69)), "index": ((37, 41, 43), (146, 130, 96)),
+        "statue": ((104, 102, 95), (194, 185, 160)),
+    }
+    dark, accent = palettes.get(kind, ((44, 38, 40), (155, 106, 94)))
+    add_glow(surface, cx, floor - int(178 * scale), max(14, int(45 * scale)), accent)
+    if kind == "lurker":
+        cabinet = pygame.Rect(p(-52, 312), (int(104 * scale), int(290 * scale)))
+        pygame.draw.rect(surface, dark, cabinet)
+        pygame.draw.rect(surface, accent, cabinet, max(1, int(3 * scale)))
+        pygame.draw.line(surface, (8, 7, 9), p(0, 308), p(0, 22), max(1, int(3 * scale)))
+        pygame.draw.circle(surface, accent, p(-9, 164), max(1, int(4 * scale)), 1)
+    elif kind == "crawler":
+        smooth_ellipse(surface, dark, (p(-20, 180)[0], p(0, 180)[1], int(40 * scale), int(85 * scale)))
+        smooth_ellipse(surface, dark, (p(-13, 256)[0], p(0, 256)[1], int(26 * scale), int(40 * scale)))
+        for side in (-1, 1):
+            for dy in (130, 158, 187, 215):
+                line([(side * 13, dy), (side * 42, dy + 25), (side * 58, dy - 8)], accent, 2)
+        for dx in (-6, 6):
+            pygame.draw.circle(surface, accent, p(dx, 235), max(1, int(3 * scale)))
+    elif kind == "shooter":
+        pygame.draw.rect(surface, dark, pygame.Rect(p(-50, 255), (int(100 * scale), int(82 * scale))))
+        pygame.draw.rect(surface, accent, pygame.Rect(p(-50, 255), (int(100 * scale), int(82 * scale))), 2)
+        smooth_ellipse(surface, (10, 9, 12), (p(-25, 241)[0], p(0, 241)[1], int(50 * scale), int(50 * scale)))
+        smooth_ellipse(surface, accent, (p(-18, 234)[0], p(0, 234)[1], int(36 * scale), int(36 * scale)), 2)
+        for dx in (-38, 0, 38):
+            line([(dx, 174), (dx * 1.3, 6)], dark, 4)
+    elif kind == "collector":
+        cart = pygame.Rect(p(-57, 180), (int(114 * scale), int(112 * scale)))
+        pygame.draw.rect(surface, dark, cart, border_radius=max(1, int(5 * scale)))
+        pygame.draw.rect(surface, accent, cart, max(1, int(2 * scale)), border_radius=max(1, int(5 * scale)))
+        for dx in (-35, -12, 12, 35):
+            line([(dx, 74), (dx + 5, 42), (dx + 1, 18)], accent, 2)
+        for dx in (-38, 38):
+            pygame.draw.circle(surface, (14, 13, 15), p(dx, 8), max(2, int(9 * scale)))
+    elif kind == "flyer":
+        for i in range(19):
+            dy = 112 + i * 8
+            half = int((6 + math.sin(i * .8) * 4) * scale)
+            pygame.draw.line(surface, mix(dark, accent, (i % 5) / 9),
+                             p(-half / scale, dy), p(half / scale, dy + (i % 3 - 1) * 3),
+                             max(1, int(2 * scale)))
+        line([(-8, 145), (-27, 94), (-16, 52)], accent, 2)
+        line([(8, 145), (29, 88), (19, 45)], accent, 2)
+    else:
+        # Humanlike forms use bent limbs, a narrow torso, and a head offset from the spine.
+        crouch = kind == "chaser"
+        head_y = 254 if not crouch else 210
+        smooth_ellipse(surface, dark, (*p(-18, head_y + 18), int(36 * scale), int(48 * scale)))
+        body_points = [p(-30, 210), p(-23, 150), p(19, 156), p(32, 60), p(-31, 60)]
+        smooth_polygon(surface, dark, body_points)
+        smooth_polygon(surface, accent, body_points, max(1, int(scale)))
+        if kind == "patroller":
+            pygame.draw.line(surface, (9, 8, 11), p(-7, head_y + 37), p(8, head_y + 37), max(1, int(2 * scale)))
+            line([(-18, 193), (-25, 138), (-20, 72)], accent, 1)
+            line([(18, 193), (24, 131), (20, 72)], accent, 1)
+        elif kind == "chaser":
+            line([(-23, 163), (-41, 105), (-54, 51)], accent, 3)
+            line([(21, 160), (42, 96), (55, 44)], dark, 4)
+            pygame.draw.line(surface, accent, p(-8, head_y + 23), p(8, head_y + 23), max(1, int(3 * scale)))
+        elif kind == "seamstress":
+            for dx in (-20, -8, 8, 20):
+                line([(dx, 185), (dx + (3 if dx < 0 else -3), 5)], accent, 1)
+        elif kind == "pressureman":
+            gauge = p(0, 208)
+            pygame.draw.circle(surface, (12, 11, 13), gauge, max(3, int(16 * scale)))
+            pygame.draw.circle(surface, accent, gauge, max(3, int(13 * scale)), 1)
+            line([(0, 208), (10, 216)], accent, 2)
+        elif kind == "index":
+            for dy in (184, 153, 122):
+                line([(-19, dy), (19, dy)], accent, 2)
+        elif kind == "statue":
+            for dx, dy in [(-10, 245), (8, 211), (-4, 177), (9, 142), (-7, 104)]:
+                pygame.draw.circle(surface, (58, 57, 55), p(dx, dy), max(1, int(3 * scale)))
+            line([(-8, 240), (5, 212), (-5, 180), (9, 150), (-4, 120)], (58, 57, 55), 2)
+        else:
+            line([(-17, 186), (-32, 111), (-36, 48)], dark, 4)
+            line([(17, 186), (32, 111), (36, 48)], dark, 4)
 
 
 def draw_charge_item(surface, rect, frame):
@@ -991,25 +2295,51 @@ def draw_charge_item(surface, rect, frame):
 
 
 def _unmoored(surface, m, frame, player):
-    """A thin, damaged human statue with a bowed head and unnaturally long arms."""
+    """THE UNMOORED: a stretched experimental body trapped inside a splitting stone shell."""
     if m.defeated:
         return
     r = m.rect
     cx, by = r.centerx, r.bottom
-    stone = (119, 119, 116) if m.stare_frames == 0 else (150, 151, 146)
-    shade = (48, 48, 50)
-    pygame.draw.ellipse(surface, shade, (cx - 9, by - 33, 18, 10))
-    pygame.draw.polygon(surface, stone, [(cx - 5, by - 31), (cx + 6, by - 30),
-                                         (cx + 9, by - 8), (cx + 5, by - 2),
-                                         (cx - 6, by - 4), (cx - 10, by - 13)])
-    pygame.draw.ellipse(surface, stone, (cx - 7, by - 43, 14, 15))
-    pygame.draw.line(surface, shade, (cx - 2, by - 39), (cx + 4, by - 37), 2)
-    pygame.draw.line(surface, stone, (cx - 6, by - 27), (cx - 12, by - 8), 4)
-    pygame.draw.line(surface, stone, (cx + 6, by - 27), (cx + 11, by - 4), 4)
-    pygame.draw.line(surface, shade, (cx - 5, by - 4), (cx - 9, by), 3)
-    pygame.draw.line(surface, shade, (cx + 5, by - 4), (cx + 8, by), 3)
-    pygame.draw.line(surface, shade, (cx - 2, by - 32), (cx + 1, by - 25), 1)
-    pygame.draw.line(surface, shade, (cx + 2, by - 18), (cx - 2, by - 12), 1)
+    phase_offset = _visual_phase(m)
+    light = (152, 151, 143) if m.stare_frames == 0 else (187, 184, 169)
+    stone = (79, 81, 83)
+    shade = (35, 37, 41)
+    tilt = math.sin(frame * 0.022 + phase_offset) * 0.8
+    head = [(cx - 6 + tilt, by - 47), (cx - 4 + tilt, by - 53),
+            (cx + 3 + tilt, by - 53), (cx + 7 + tilt, by - 47),
+            (cx + 5 + tilt, by - 39), (cx - 3 + tilt, by - 38)]
+    torso = [(cx - 3, by - 40), (cx + 5, by - 41), (cx + 7, by - 31),
+             (cx + 6, by - 20), (cx + 9, by - 7), (cx + 5, by - 3),
+             (cx - 7, by - 4), (cx - 10, by - 9), (cx - 6, by - 22), (cx - 8, by - 33)]
+    smooth_polygon(surface, (21, 22, 25), [(x + 2, y + 1) for x, y in torso])
+    smooth_polygon(surface, stone, torso)
+    smooth_polygon(surface, light, [(cx - 4, by - 38), (cx + 1, by - 36),
+                                     (cx + 1, by - 20), (cx - 4, by - 13), (cx - 7, by - 23)])
+    smooth_polygon(surface, stone, head)
+    smooth_polygon(surface, (37, 39, 42), [(cx + 1 + tilt, by - 51), (cx + 4 + tilt, by - 49),
+                                            (cx + 3 + tilt, by - 43), (cx, by - 42)])
+    # Arms hang past the knees with chipped, jointed hands.
+    for side in (-1, 1):
+        phase = math.sin(frame * 0.03 + phase_offset + side) * (1.1 if m.stare_frames == 0 else 0.3)
+        shoulder = (cx + side * 5, by - 35)
+        elbow = (cx + side * (9 + phase), by - 21)
+        wrist = (cx + side * (11 + phase), by - 7)
+        pygame.draw.lines(surface, shade, False, [shoulder, elbow, wrist], 5)
+        pygame.draw.lines(surface, light, False, [shoulder, elbow, wrist], 2)
+        for finger in (-1, 0, 1):
+            pygame.draw.line(surface, stone, wrist,
+                             (wrist[0] + side * finger * 2, wrist[1] + 5 + abs(finger)), 1)
+        hip = (cx + side * 3, by - 9)
+        knee = (cx + side * (5 + phase), by - 4)
+        foot = (cx + side * (9 + phase), by)
+        pygame.draw.lines(surface, shade, False, [hip, knee, foot], 4)
+        pygame.draw.lines(surface, stone, False, [hip, knee, foot], 2)
+    # A long branching fracture glows faintly when the statue is being watched down.
+    crack = (105, 104, 98) if not m.stare_frames else (201, 194, 166)
+    pygame.draw.lines(surface, crack, False,
+                      [(cx - 2, by - 39), (cx + 2, by - 31), (cx - 1, by - 25),
+                       (cx + 3, by - 18), (cx, by - 11)], 1)
+    pygame.draw.line(surface, (21, 21, 24), (cx - 2, by - 49), (cx + 4, by - 48), 1)
     if m.stare_frames:
         pct = min(1.0, m.stare_frames / 180.0)
         bar = pygame.Rect(cx - 15, by - 52, 30, 4)
@@ -1323,7 +2653,9 @@ def _warden(surface, m, frame, player):
     """THE RECORD: a living index card that files each escape attempt as another face."""
     r = m.rect
     cx, cy = r.centerx, r.centery
-    glitch = random.random() < (0.10 + 0.08 * m.phase)
+    phase_offset = _visual_phase(m)
+    # A rare, timed tape tear replaces the old coordinate-driven random jitter.
+    glitch = math.sin(frame * 0.028 + phase_offset) > 0.985
     body = (16, 14, 20)
     # A broken timecode halo and sprocket holes mark it as the tape's clerk, not another humanoid.
     halo = pygame.Rect(cx - 33, cy - 36, 66, 66)
@@ -1433,7 +2765,7 @@ def _warden(surface, m, frame, player):
                 pygame.draw.line(surface, (91, 53, 60), (sx, r.bottom - 10), (sx + 2, r.bottom - 7), 1)
 
     if glitch:
-        dx = random.choice((-3, -2, 2, 3))
+        dx = -2 if math.sin(phase_offset * 3) < 0 else 2
         pygame.draw.line(surface, (220, 50, 50), (r.left + dx, cy), (r.right + dx, cy), 1)
         pygame.draw.line(surface, (50, 190, 230), (r.left - dx, cy + 4), (r.right - dx, cy + 4), 1)
 
@@ -1515,73 +2847,101 @@ def _doorstalker(surface, m, frame, player):
 
 
 def _glitch_offset(surface, poly, frame, seed, color, chance=0.10):
-    """Occasionally draws a torn, color-split copy of a shape a few pixels off -- a cheap VHS glitch."""
-    if random.random() < chance:
-        dx = random.choice((-3, -2, 2, 3))
-        pygame.draw.polygon(surface, mix(color, (255, 40, 40), 0.5), [(x + dx, y) for x, y in poly], 1)
-        pygame.draw.polygon(surface, mix(color, (40, 200, 255), 0.5), [(x - dx, y) for x, y in poly], 1)
+    """Keep the copy-registration detail stable instead of blinking on and off."""
+    dx = 1 if math.sin(seed) >= 0 else -1
+    pygame.draw.polygon(surface, mix(color, (167, 65, 64), 0.23),
+                        [(x + dx, y) for x, y in poly], 1)
+    pygame.draw.polygon(surface, mix(color, (68, 119, 129), 0.18),
+                        [(x - dx, y) for x, y in poly], 1)
 
 
 def _patroller(surface, m, frame, player):
-    """DESIGNATION 01. A figure in a plain grey coverall with no face -- just a smooth, blank oval.
-    It repeats the same walk exactly, every time, and occasionally flickers like a bad tape."""
+    """THE REPEATER: a compact uniformed figure whose limbs follow a steady, human gait."""
     r = m.rect
     face = 1 if m.direction >= 0 else -1
-    step = math.sin(frame * 0.35)
+    phase = _visual_phase(m)
+    step = math.sin(frame * 0.105 + phase)
     cx = r.centerx
-    top_y = r.y - 4
-    body = mix((60, 58, 66), (0, 0, 0), 0.0)
-    torso = [(cx - 10, r.bottom - 2), (cx + 10, r.bottom - 2), (cx + 9, top_y + 14), (cx - 9, top_y + 14)]
-    pygame.draw.polygon(surface, body, torso)
-    _glitch_offset(surface, torso, frame, cx, body)
-    pygame.draw.rect(surface, (35, 34, 40), (cx - 9 + step * 4 * face, r.bottom - 5, 6, 5))
-    pygame.draw.rect(surface, (35, 34, 40), (cx + 3 - step * 4 * face, r.bottom - 5, 6, 5))
-    pygame.draw.rect(surface, mix(body, (0, 0, 0), 0.15), (cx - 12 - step * 2, top_y + 16, 5, 14))
-    pygame.draw.rect(surface, mix(body, (0, 0, 0), 0.15), (cx + 7 + step * 2, top_y + 16, 5, 14))
-    head_c = (222, 216, 208)
-    pygame.draw.ellipse(surface, head_c, (cx - 8, top_y - 2, 16, 18))
-    scan = int(frame * 1.7) % 18
-    pygame.draw.line(surface, mix(head_c, (0, 0, 0), 0.25), (cx - 8, top_y - 2 + scan), (cx + 8, top_y - 2 + scan), 1)
+    top_y = r.y - 5 + math.sin(frame * 0.055 + phase) * 0.7
+    body = (49, 49, 57)
+    hem = step * 2.0
+    # Broad, slumped shoulders and a boxy service coat give this shape a different
+    # read from the player's tapered field coat, even at small gameplay scale.
+    torso = [(cx - 4, r.bottom - 2), (cx - 13, r.bottom - 1),
+             (cx - 14 + hem, top_y + 23), (cx - 12, top_y + 15),
+             (cx - 6, top_y + 11), (cx + 6, top_y + 12),
+             (cx + 13 - hem, top_y + 19), (cx + 12, top_y + 26),
+             (cx + 8, r.bottom - 1), (cx + 3, r.bottom - 2),
+             (cx + 2, r.bottom - 9), (cx - 2, r.bottom - 9)]
+    smooth_polygon(surface, (24, 25, 31), [(x + 2, y + 1) for x, y in torso])
+    smooth_polygon(surface, body, torso)
+    smooth_polygon(surface, (77, 78, 84), [(cx - 9, top_y + 17), (cx - 4, top_y + 14),
+                                             (cx - 5, r.bottom - 10), (cx - 10 + hem, r.bottom - 4)])
+    _glitch_offset(surface, torso, frame, phase, body)
+    pygame.draw.lines(surface, (27, 28, 34), False,
+                      [(cx - 9, top_y + 24), (cx - 8 + step * 3, top_y + 31),
+                       (cx - 8 + step * 5, r.bottom - 3)], 3)
+    pygame.draw.lines(surface, (27, 28, 34), False,
+                      [(cx + 8, top_y + 25), (cx + 7 - step * 3, top_y + 32),
+                       (cx + 8 - step * 5, r.bottom - 3)], 3)
+    # The blank face is a narrow, chalk-pale mask under the collar, not a round head.
+    head_c = (181, 179, 174)
+    smooth_polygon(surface, (27, 27, 33), [(cx - 6, top_y + 7), (cx - 5, top_y - 1),
+                                             (cx + 3, top_y - 5), (cx + 7, top_y + 2),
+                                             (cx + 5, top_y + 11), (cx - 2, top_y + 12)])
+    smooth_polygon(surface, head_c, [(cx - 4, top_y + 5), (cx - 3, top_y),
+                                      (cx + 3, top_y - 2), (cx + 5, top_y + 3),
+                                      (cx + 3, top_y + 9), (cx - 2, top_y + 10)])
+    pygame.draw.line(surface, (93, 89, 91), (cx - 2, top_y + 2), (cx + 3, top_y + 7), 1)
     distance = math.hypot(player.centerx - cx, player.centery - (top_y + 6)) if player else 999
-    if distance < 190 or (frame // 5 + int(m.x)) % 90 < 3:
+    if distance < 190 or (frame // 5 + int(phase * 13)) % 120 < 4:
         gaze = -1 if player and player.centerx < cx else 1
-        for dx in (-4, 4):
-            pygame.draw.ellipse(surface, (5, 3, 8), (cx + dx - 2, top_y + 4, 4, 5))
-            pygame.draw.circle(surface, (230, 225, 220), (cx + dx + gaze, top_y + 6), 1)
-    # A blank, upside-down badge and a seam where a mouth should be.
-    pygame.draw.line(surface, (35, 32, 37), (cx - 2, top_y + 17), (cx + 2, top_y + 17), 1)
-    pygame.draw.rect(surface, (91, 88, 92), (cx - 3, top_y + 24, 6, 7), 1)
+        pygame.draw.line(surface, (17, 16, 21), (cx - 2, top_y + 4), (cx + 2, top_y + 4), 2)
+        pygame.draw.circle(surface, (222, 210, 188), (cx + gaze, top_y + 4), 1)
+    pygame.draw.lines(surface, (105, 99, 94), False,
+                      [(cx - 11, top_y + 16), (cx, top_y + 20), (cx + 10, top_y + 17)], 1)
+    pygame.draw.line(surface, (112, 94, 71), (cx + face * 5, top_y + 25),
+                     (cx + face * 7, top_y + 29), 2)
 
 
 def _flyer(surface, m, frame, player):
-    """DESIGNATION 02. A shape made of broken scanlines, roughly the outline of a person, hanging
-    where it should not be able to hang. It has no wings -- it just does not fall."""
+    """THE FALL: a drowned figure suspended by an impossibly thin strip of film."""
     r = m.rect
     cx, cy = r.centerx, r.centery
-    wailing = m.wail_cooldown > 560 or getattr(m, "dive_state", "idle") == "warning"
-    add_glow(surface, cx, cy, 22, (18, 18, 32))
-    rows = 13
-    for i in range(rows):
-        t = i / (rows - 1)
-        y = cy - 20 + t * 40
-        tear = math.sin(frame * 0.22 + i * 1.3) * (3 if wailing else 1.4)
-        width = (10 - abs(t - 0.5) * 14) * (1 if random.random() > 0.06 else 0.3)
-        col = mix((18, 18, 30), (215, 215, 235), clamp(0.4 + 0.5 * math.sin(frame * 0.1 + i), 0.0, 1.0))
-        pygame.draw.line(surface, col, (cx - width + tear, y), (cx + width + tear, y), 2)
-    # The shape's arms only resolve on alternating frames; there are no wings to explain the hover.
-    if frame % 8 < 6:
-        arm_col = (110, 112, 132) if not wailing else (172, 46, 55)
-        for side in (-1, 1):
-            pts = [(cx + side * 7, cy - 2), (cx + side * 13, cy + 10),
-                   (cx + side * 12, cy + 25), (cx + side * 17, cy + 34)]
-            pygame.draw.lines(surface, arm_col, False, pts, 2)
-    if random.random() < 0.08:
-        dx = random.choice((-4, -3, 3, 4))
-        yb = cy + random.randint(-16, 16)
-        pygame.draw.line(surface, (230, 60, 60), (cx - 10 + dx, yb), (cx + 10 + dx, yb), 1)
-        pygame.draw.line(surface, (60, 200, 230), (cx - 10 - dx, yb), (cx + 10 - dx, yb), 1)
-    for dx in (-4, 4):
-        pygame.draw.rect(surface, (5, 5, 8), (cx + dx - 1, cy - 8, 3, 6 if wailing else 3))
+    phase = _visual_phase(m)
+    wail_level = clamp((getattr(m, "wail_cooldown", 0) - 560) / 40.0, 0.0, 1.0)
+    if getattr(m, "dive_state", "idle") == "warning":
+        wail_level = max(wail_level, 0.7)
+    sway = math.sin(frame * 0.042 + phase) * (1.25 + 1.15 * wail_level)
+    add_glow(surface, cx, cy, 21 + round(8 * wail_level), (43, 32, 48))
+    pygame.draw.line(surface, (104, 97, 105), (cx, r.top - 28), (cx + sway, cy - 18), 1)
+    outer = [(cx - 4 + sway, cy - 19), (cx + 5 + sway, cy - 17),
+             (cx + 11 + sway, cy - 8), (cx + 8 + sway, cy + 5),
+             (cx + 15 + sway, cy + 28), (cx + 5 + sway, cy + 22),
+             (cx + 1 + sway, cy + 12), (cx - 5 + sway, cy + 30),
+             (cx - 12 + sway, cy + 34), (cx - 7 + sway, cy + 8),
+             (cx - 13 + sway, cy - 3), (cx - 8 + sway, cy - 15)]
+    smooth_polygon(surface, (19, 18, 27), [(x + 2, y + 2) for x, y in outer])
+    smooth_polygon(surface, (51, 49, 61), outer)
+    smooth_polygon(surface, (115, 109, 117), [(cx - 3 + sway, cy - 16),
+                      (cx + 3 + sway, cy - 14), (cx + 7 + sway, cy - 6),
+                      (cx + 2 + sway, cy + 3), (cx - 4 + sway, cy - 2)])
+    # Water-heavy veil and arm tendrils drift independently of the torso.
+    for side in (-1, 1):
+        drag = math.sin(frame * 0.065 + phase + side * 0.8) * 3
+        pygame.draw.lines(surface, (34, 32, 42), False,
+                          [(cx + side * 7 + sway, cy - 3), (cx + side * 15 + drag, cy + 7),
+                           (cx + side * 11 + drag, cy + 19), (cx + side * 19 + drag, cy + 31)], 3)
+        pygame.draw.lines(surface, (87, 82, 93), False,
+                          [(cx + side * 7 + sway, cy + 1), (cx + side * 13 + drag, cy + 10),
+                           (cx + side * 10 + drag, cy + 18)], 1)
+    smooth_ellipse(surface, (7, 7, 12), (cx - 5 + int(sway), cy - 11, 11, 13))
+    eye = mix((145, 139, 148), (207, 76, 73), wail_level)
+    smooth_ellipse(surface, eye, (cx - 2 + int(sway), cy - 5, 2, 3))
+    # Two quiet, stable tape scars keep its broadcast identity without strobing.
+    tear = mix((73, 65, 78), (133, 63, 71), 0.42 + 0.16 * math.sin(frame * 0.045 + phase))
+    pygame.draw.line(surface, tear, (cx - 11, cy - 9), (cx + 8, cy - 8), 1)
+    pygame.draw.line(surface, tear, (cx - 8, cy + 13), (cx + 12, cy + 12), 1)
     if getattr(m, "dive_state", "idle") == "warning":
         progress = 1.0 - clamp(getattr(m, "dive_warning", 54) / 54.0, 0.0, 1.0)
         red = int(105 + 140 * progress)
@@ -1596,58 +2956,81 @@ def _flyer(surface, m, frame, player):
 
 
 def _chaser(surface, m, frame, player):
-    """DESIGNATION 03. Sits perfectly still, head down, arms around its knees. It does not breathe
-    visibly. When it wakes it unfolds all at once and covers ground far too fast for its stride."""
+    """DESIGNATION 03. A crouched human test subject that unfolds through a continuous pose blend."""
     r = m.rect
     face = getattr(m, "face", 1)
+    phase = _visual_phase(m)
     cx, by = r.centerx, r.bottom
     col = (31, 29, 37)
     edge = (91, 86, 99)
-    progress = getattr(m, "wake_progress", 1.0 if m.awake else 0.0)
-    if progress < 1.0:
-        twitch = 1 if (frame // 130 + int(m.x)) % 55 == 0 else 0
-        # Folded low like a patient hiding under a blanket, with arms circling its knees.
-        pygame.draw.ellipse(surface, col, (cx - 15, r.y + 9 - twitch, 30, 31))
-        pygame.draw.arc(surface, edge, (cx - 15, r.y + 9 - twitch, 30, 31), math.pi * 1.02, math.pi * 1.92, 2)
-        reveal = clamp(progress / 0.72, 0.0, 1.0)
-        head_y = int((r.y + 13) * (1.0 - reveal) + (r.y - 24) * reveal)
-        head_x = cx - face * int(8 * reveal)
-        pygame.draw.ellipse(surface, (24, 21, 28), (head_x - 9, head_y - 9, 18, 18))
-        pygame.draw.arc(surface, edge, (cx - 12, r.y + 12, 24, 23), math.pi * 1.05, math.pi * 1.95, 2)
-        pygame.draw.line(surface, edge, (cx - 11, r.bottom - 4), (cx + 11, r.bottom - 4), 2)
-        eye_color = (int(49 + 150 * reveal), 26, 31)
-        pygame.draw.circle(surface, eye_color if twitch or reveal > 0.42 else (49, 26, 31), (head_x, head_y), 2)
-        if reveal > 0.55:
-            pygame.draw.line(surface, edge, (cx, r.y + 15), (head_x, head_y + 7), 2)
-        for k in range(3):
-            t = (frame * 0.015 + k * 0.33) % 1.0
-            zx, zy = cx + 12 + t * 10, r.y - 6 - t * 22
-            pygame.draw.circle(surface, mix((0, 0, 0), (140, 130, 150), 1 - t), (int(zx), int(zy)), 2)
-        return
-    # On waking, the body pulls upright but the arms still drag at the floor.
-    shoulders, hips = r.y + 3, r.y + 24
-    head_x, head_y = cx - face * 8, r.y - 24
-    torso = [(cx - 7, hips), (cx + 7, hips), (cx + 6, shoulders + 4), (cx - 6, shoulders)]
-    pygame.draw.polygon(surface, col, torso)
-    pygame.draw.lines(surface, edge, False, [(cx - 6, shoulders + 3), (cx - 4, r.y + 14), (cx + 3, hips - 2)], 2)
-    pygame.draw.line(surface, col, (cx - 4, hips), (cx - 10, by), 5)
-    pygame.draw.line(surface, col, (cx + 4, hips), (cx + 11, by - 2), 5)
-    pygame.draw.line(surface, edge, (cx - 10, by - 3), (cx - 5, by - 1), 1)
-    pygame.draw.line(surface, edge, (cx + 8, by - 5), (cx + 13, by - 3), 1)
-    elbow = (cx - face * 17, r.y + 13)
-    wrist = (cx - face * 24, by - 1)
-    far_elbow = (cx + face * 13, r.y + 18)
-    far_wrist = (cx + face * 20, by - 6)
-    pygame.draw.lines(surface, col, False, [(cx - face * 5, shoulders), elbow, wrist], 4)
-    pygame.draw.lines(surface, col, False, [(cx + face * 5, shoulders + 3), far_elbow, far_wrist], 3)
-    pygame.draw.circle(surface, edge, wrist, 2)
-    pygame.draw.circle(surface, edge, far_wrist, 2)
-    # The head sits too high and too far to one side, as if the joints were spliced.
-    pygame.draw.line(surface, edge, (cx + face * 2, shoulders + 2), (head_x, head_y + 7), 2)
-    pygame.draw.circle(surface, col, (head_x, head_y), 9)
-    pygame.draw.ellipse(surface, (6, 5, 8), (head_x - 5, head_y - 1, 10, 4))
-    pygame.draw.line(surface, (215, 24, 25), (head_x - 4, head_y), (head_x + 4, head_y), 2)
-    add_glow(surface, head_x, head_y, 14, (55, 6, 6))
+    progress = clamp(getattr(m, "wake_progress", 1.0 if m.awake else 0.0), 0.0, 1.0)
+    eased = progress * progress * (3.0 - 2.0 * progress)
+    twitch = 0.65 if (frame // 130 + int(phase * 9)) % 55 == 0 else 0.0
+
+    def blend(a, b):
+        return a + (b - a) * eased
+
+    # Matching vertices let the collapsed silhouette unfold continuously instead
+    # of popping from a curled drawing to an unrelated standing drawing.
+    folded = [(cx - 14, by - 3), (cx - 16, r.y + 24 - twitch),
+              (cx - 10, r.y + 14 - twitch), (cx - 2, r.y + 11 - twitch),
+              (cx + 10, r.y + 19 - twitch), (cx + 15, r.y + 32),
+              (cx + 9, by - 2), (cx + 1, by - 8)]
+    upright = [(cx - 9, by - 2), (cx - 8, r.y + 20), (cx - 7, r.y + 8),
+               (cx - 2, r.y + 3), (cx + 5, r.y + 5), (cx + 9, r.y + 18),
+               (cx + 10, by - 2), (cx + 2, by - 5)]
+    body = [(blend(a[0], b[0]), blend(a[1], b[1])) for a, b in zip(folded, upright)]
+    pygame.draw.ellipse(surface, (12, 11, 16), (cx - 18, by - 5, 36, 8))
+    smooth_polygon(surface, (20, 19, 25), [(x + 2, y + 1) for x, y in body])
+    smooth_polygon(surface, col, body)
+    pygame.draw.lines(surface, edge, False,
+                      [(round(blend(cx - 12, cx - 7)), round(blend(r.y + 23 - twitch, r.y + 9))),
+                       (round(blend(cx - 1, cx - 4)), round(blend(r.y + 19 - twitch, r.y + 16))),
+                       (round(blend(cx + 11, cx + 3)), round(blend(r.y + 28, r.y + 25))),
+                       (round(blend(cx + 7, cx + 4)), round(blend(by - 7, by - 6)))], 1)
+
+    # Head rises and shifts sideways while the neck stretches; the red seam appears late.
+    head_y = round(blend(r.y + 15, r.y - 24))
+    head_x = round(blend(cx, cx - face * 8))
+    neck_end = (head_x, head_y + 7)
+    neck_start = (round(blend(cx, cx + face * 2)), round(blend(r.y + 18, r.y + 5)))
+    pygame.draw.line(surface, edge, neck_start, neck_end, max(1, round(2 + eased)))
+    head_w = round(blend(15, 18))
+    head_h = round(blend(19, 18))
+    head_box = pygame.Rect(head_x - head_w // 2, head_y - head_h // 2, head_w, head_h)
+    smooth_ellipse(surface, (24, 21, 28), head_box)
+    smooth_ellipse(surface, (6, 5, 8), head_box.inflate(-head_w // 3, -head_h // 2))
+    eye_strength = int(48 + 158 * eased)
+    pygame.draw.line(surface, (eye_strength, 27, 31), (head_x - 4, head_y), (head_x + 4, head_y), 2)
+
+    # Arms begin wrapped around the knees and slowly drag open as it stands.
+    for side, near in ((-1, True), (1, False)):
+        shoulder = (round(blend(cx + side * 8, cx + side * 5)),
+                    round(blend(r.y + 19, r.y + 7)))
+        elbow = (round(blend(cx + side * 5, cx + side * (17 if near else 13))),
+                 round(blend(r.y + 28, r.y + (13 if near else 18))))
+        wrist = (round(blend(cx + side * 11, cx + side * (24 if near else 20))),
+                 round(blend(by - 7, by - (1 if near else 6))))
+        arm_width = max(2, round(4 - eased))
+        pygame.draw.lines(surface, (18, 17, 23), False, [shoulder, elbow, wrist], arm_width + 2)
+        pygame.draw.lines(surface, col, False, [shoulder, elbow, wrist], arm_width)
+        pygame.draw.circle(surface, edge, wrist, 2)
+
+    # Bent legs settle into a planted stance; the adjustment remains small and readable.
+    for side in (-1, 1):
+        hip = (round(blend(cx + side * 5, cx + side * 3)), round(blend(by - 8, by - 9)))
+        knee = (round(blend(cx + side * 10, cx + side * 6)), round(blend(by - 4, by - 4)))
+        foot = (round(blend(cx + side * 14, cx + side * 10)), by - 1)
+        pygame.draw.lines(surface, (19, 18, 24), False, [hip, knee, foot], 4)
+        pygame.draw.line(surface, edge, knee, foot, 1)
+
+    for k in range(3):
+        t = (frame * 0.012 + k * 0.33) % 1.0
+        zx, zy = cx + 12 + t * 10, r.y - 6 - t * 22
+        smooth_ellipse(surface, mix((0, 0, 0), (140, 130, 150), 1 - t),
+                       (int(zx), int(zy), 3, 3))
+    if eased > 0.45:
+        add_glow(surface, head_x, head_y, 10 + int(4 * eased), (55, 6, 6))
 
 
 def _shooter(surface, m, frame, player):
@@ -1655,36 +3038,306 @@ def _shooter(surface, m, frame, player):
     whoever is standing in front of it. The red light means it is recording. It always means that."""
     r = m.rect
     cx, cy = r.centerx, r.centery - 2
-    pygame.draw.line(surface, (40, 40, 44), (cx - 10, r.bottom), (cx - 3, cy + 12), 2)
-    pygame.draw.line(surface, (40, 40, 44), (cx + 10, r.bottom), (cx + 3, cy + 12), 2)
-    pygame.draw.line(surface, (40, 40, 44), (cx, r.bottom), (cx, cy + 12), 2)
+    phase = _visual_phase(m)
+    tremor = math.sin(frame * 0.032 + phase) * (1.15 if m.aligned else 0.35)
+    pygame.draw.lines(surface, (17, 18, 21), False,
+                      [(cx, cy + 10), (cx - 3, cy + 20), (cx - 10, r.bottom)], 4)
+    pygame.draw.lines(surface, (58, 57, 57), False,
+                      [(cx, cy + 10), (cx - 3, cy + 20), (cx - 10, r.bottom)], 1)
+    pygame.draw.lines(surface, (17, 18, 21), False,
+                      [(cx, cy + 10), (cx + 3, cy + 20), (cx + 10, r.bottom)], 4)
+    pygame.draw.lines(surface, (58, 57, 57), False,
+                      [(cx, cy + 10), (cx + 3, cy + 20), (cx + 10, r.bottom)], 1)
+    pygame.draw.line(surface, (35, 34, 37), (cx, cy + 10), (cx + tremor, r.bottom), 2)
     charging = m.aligned and m.cooldown < 25
     if m.aligned:
         add_glow(surface, cx, cy, 30 if charging else 20, (60, 8, 8) if charging else (10, 10, 10))
-    pygame.draw.rect(surface, (30, 30, 34), (r.x, cy - 13, r.w, 26), border_radius=3)
-    pygame.draw.rect(surface, (18, 18, 20), (r.x, cy - 13, r.w, 26), 2, border_radius=3)
+    case = [(r.x + 3, cy - 13), (r.x + r.w - 8, cy - 15), (r.right, cy - 8),
+            (r.right - 2, cy + 10), (r.x + 7, cy + 14), (r.x, cy + 7), (r.x + 1, cy - 7)]
+    smooth_polygon(surface, (15, 17, 20), [(x + 2, y + 2) for x, y in case])
+    smooth_polygon(surface, (48, 48, 52), case)
+    pygame.draw.lines(surface, (114, 105, 91), True, case, 1)
     screen_r = pygame.Rect(r.x + 4, cy - 9, r.w - 8, 18)
-    pygame.draw.rect(surface, (10, 40, 16), screen_r)
+    pygame.draw.rect(surface, (7, 21, 17), screen_r)
+    pygame.draw.rect(surface, (88, 91, 80), screen_r, 1)
     px = player.centerx - r.x
     silh = clamp(px * screen_r.w / 800, 2, screen_r.w - 2)
     sy = clamp((player.centery / 500) * screen_r.h, 2, screen_r.h - 2)
     # Its tiny green monitor shows the player's live position, not a generic scan bar.
     pygame.draw.line(surface, (28, 94, 56), (screen_r.x + 2, screen_r.y + sy), (screen_r.right - 2, screen_r.y + sy), 1)
-    pygame.draw.ellipse(surface, (72, 205, 115), (screen_r.x + silh - 2, screen_r.y + sy - 3, 4, 6))
+    smooth_ellipse(surface, (72, 205, 115), (screen_r.x + silh - 2, screen_r.y + sy - 3, 4, 6))
     pygame.draw.circle(surface, (12, 20, 15), (screen_r.centerx, screen_r.centery), 2, 1)
-    if random.random() < 0.15:
-        ny = screen_r.y + random.randint(1, screen_r.h - 2)
+    if (frame + int(phase * 41)) % 48 < 3:
+        ny = screen_r.y + ((frame * 3 + int(phase * 23)) % max(1, screen_r.h - 2)) + 1
         pygame.draw.line(surface, (140, 255, 170), (screen_r.x, ny), (screen_r.right, ny), 1)
     rec_on = (frame // 15) % 2 == 0
     if charging or rec_on:
         pygame.draw.circle(surface, (230, 30, 30), (r.right - 3, cy - 10), 3)
-    if (frame + int(m.x)) % 220 < 4:                            # a slow mechanical blink of the lens cover
+    if (frame + int(phase * 37)) % 280 < 3:                     # a slow mechanical blink of the lens cover
         pygame.draw.rect(surface, (30, 30, 34), screen_r)
 
 
 # ------------------------------------------------------------------
 # jumpscares
 # ------------------------------------------------------------------
+def _draw_boss_cutscene(surface, kind, frame, big=True):
+    """A short, boss-specific reveal: establish the room motif, unveil the towering figure,
+    then finish on its attack language instead of freezing on a stock face."""
+    surface.fill((4, 4, 7))
+    frame = max(0, int(frame))
+    if kind == "guide_boss":
+        _draw_guide_boss_cutscene(surface, frame)
+        return
+    colors = {
+        "doorstalker": ((83, 53, 42), (174, 126, 78)), "beamer": ((35, 58, 70), (103, 178, 195)),
+        "summoner": ((71, 49, 43), (183, 143, 92)), "guardian": ((51, 48, 44), (159, 135, 92)),
+        "warden": ((56, 28, 41), (179, 62, 78)), "secret_boss": ((57, 50, 43), (188, 158, 102)),
+        "guide_boss": ((27, 21, 28), (190, 51, 71)),
+        "porter": ((63, 47, 31), (181, 136, 73)), "laundress": ((68, 60, 59), (177, 158, 149)),
+        "stoker": ((76, 31, 19), (224, 95, 48)), "index_boss": ((31, 54, 61), (122, 181, 191)),
+        "original": ((67, 28, 53), (195, 79, 132)),
+    }
+    dark, accent = colors.get(kind, ((50, 35, 39), (155, 91, 79)))
+    # Brief room-specific framing before the portrait enters, rather than a hard cut to a face.
+    pulse = 0.5 + 0.5 * math.sin(frame * 0.62)
+    if kind == "doorstalker":
+        gap = max(2, 92 - frame * 5)
+        for side in (-1, 1):
+            x = 400 + side * (gap // 2)
+            pygame.draw.rect(surface, (15, 12, 13), (x - 104, 26, 208, H - 26))
+            pygame.draw.line(surface, accent, (x, 26), (x, H), 2)
+    elif kind == "beamer":
+        y = 84 + (frame * 19) % 330
+        pygame.draw.line(surface, accent, (0, y), (W, y), 2 + (frame % 3 == 0))
+        for x in range(-40, W + 40, 55):
+            pygame.draw.line(surface, (29, 64, 76), (400, 60), (x, H), 1)
+    elif kind == "summoner":
+        for i in range(8):
+            x = (i * 113 + frame * (i % 3 - 1) * 3) % W
+            y = (i * 67 + frame * 7) % H
+            pygame.draw.rect(surface, (154, 129, 99), (x, y, 30, 2), 1)
+        pygame.draw.line(surface, accent, (90, 106), (710, 106), 2)
+    elif kind in ("guardian", "secret_boss"):
+        for x in range(95, W, 42):
+            pygame.draw.line(surface, (91, 81, 66), (x, 30), (x, H), 2)
+        pygame.draw.arc(surface, accent, (165, 28, 470, 440), 0, math.pi, 2)
+    elif kind == "warden":
+        for y in range(65, H, 48):
+            shift = int(math.sin(frame * .13 + y) * 18)
+            pygame.draw.line(surface, (91, 40, 58), (20 + shift, y), (780 - shift, y), 1)
+        pygame.draw.rect(surface, accent, (400 - int(pulse * 18), 55, 2, H - 55))
+    elif kind in ("porter", "laundress"):
+        for i, x in enumerate((120, 400, 680)):
+            shift = int(math.sin(frame * .3 + i) * 8)
+            pygame.draw.rect(surface, (22, 18, 19), (x - 63 + shift, 44, 126, H - 44))
+            pygame.draw.rect(surface, accent, (x - 63 + shift, 44, 126, H - 44), 2)
+            if kind == "laundress":
+                pygame.draw.line(surface, (136, 118, 112), (x - 45, 60), (x - 50 + shift, H), 2)
+    elif kind == "stoker":
+        for x in (155, 400, 645):
+            pygame.draw.rect(surface, (43, 22, 19), (x - 50, H - 52, 100, 30))
+            for dx in range(-35, 36, 14):
+                h = 14 + int(9 * pulse)
+                pygame.draw.line(surface, accent, (x + dx, H - 22), (x + dx - 3, H - 22 - h), 2)
+    elif kind == "index_boss":
+        for x in (75, 220, 365, 510, 655):
+            pygame.draw.rect(surface, (20, 35, 39), (x, 44, 70, H - 44))
+            pygame.draw.rect(surface, (67, 106, 114), (x, 44, 70, H - 44), 1)
+    else:  # original: the image is repeatedly a few pixels out of register.
+        for dx in (-18, -8, 8, 18):
+            pygame.draw.rect(surface, (dark[0] + 23, dark[1], dark[2] + 16),
+                             (18 + dx, 45, W - 36, H - 70), 1)
+
+    # Reveal as a full body looming up from below, then let its signature attack cut across it.
+    h = 492 if big else 330
+    w = int(h * .70)
+    travel = min(1.0, frame / (12 if big else 9))
+    y = int(H + 26 - travel * (h + 26))
+    x = (W - w) // 2 + int(math.sin(frame * .8) * (8 if frame > 10 else 2))
+    if frame < 5:
+        pygame.draw.polygon(surface, (4, 3, 5),
+                            [(W // 2 - 80, H), (W // 2 - 18, 55), (W // 2 + 15, 48),
+                             (W // 2 + 82, H)])
+        if frame % 2 == 0:
+            pygame.draw.line(surface, accent, (W // 2 - 80, H - 36), (W // 2 + 80, H - 36), 2)
+    model = pygame.Rect(x, y, w, h)
+    pose = "attack" if frame >= 13 else "idle"
+    _draw_animated_boss_model(surface, kind, model, frame, pose)
+    if frame % 6 in (0, 1):
+        pygame.draw.rect(surface, mix(dark, accent, 0.35), model.move(-5, 0), 1)
+
+    if frame >= 13:
+        strength = min(1.0, (frame - 12) / 5)
+        if kind in ("beamer", "warden"):
+            yy = 116 + (frame * 23) % 284
+            pygame.draw.line(surface, accent, (0, yy), (W, yy), 1 + int(strength * 3))
+        elif kind in ("doorstalker", "porter"):
+            pygame.draw.rect(surface, accent, (0, H - 76, W, 2))
+            pygame.draw.rect(surface, (23, 14, 15), (int(pulse * 18), 0, W - int(pulse * 36), H), 2)
+        elif kind in ("summoner", "index_boss"):
+            for i in range(5):
+                yy = (frame * 13 + i * 91) % H
+                pygame.draw.line(surface, accent, (0, yy), (W, yy), 1)
+        elif kind in ("guardian", "secret_boss"):
+            for side in (-1, 1):
+                pygame.draw.line(surface, accent, (W // 2, H - 5),
+                                 (W // 2 + side * (100 + frame * 7), H - 5), 2)
+        elif kind == "laundress":
+            for xx in (140, 660):
+                pygame.draw.line(surface, accent, (xx, 0), (xx + int(math.sin(frame) * 14), H), 2)
+        elif kind == "stoker":
+            add_glow(surface, W // 2, H - 65, 48 + int(18 * pulse), accent)
+        elif kind == "original":
+            pygame.draw.rect(surface, accent, (0, H // 2 + int(math.sin(frame) * 15), W, 2))
+    for i in range(2 + (frame % 3)):
+        yy = (frame * (i + 3) * 7 + i * 83) % H
+        pygame.draw.line(surface, (dark[0] + 34, dark[1] + 18, dark[2] + 15),
+                         (0, yy), (W, yy), 1)
+
+
+def _draw_guide_boss_cutscene(surface, frame):
+    """A short animated archive confrontation: the Original breaks the Guide, then the Guide turns."""
+    surface.fill((5, 4, 8))
+    # A record chamber recedes in stacked shelves, all drawn from lines rather than a still.
+    for y in (66, 150, 238, 326, 414):
+        pygame.draw.line(surface, (47, 37, 42), (0, y), (W, y), 2)
+        for x in range(28, W, 68):
+            shift = int(math.sin(frame * .04 + x) * 2)
+            pygame.draw.rect(surface, (18, 15, 20), (x + shift, y - 48, 45, 45))
+            pygame.draw.rect(surface, (62, 47, 51), (x + shift, y - 48, 45, 45), 1)
+    pygame.draw.rect(surface, (15, 12, 16), (0, 446, W, 54))
+    pygame.draw.line(surface, (104, 70, 62), (0, 446), (W, 446), 2)
+    phase = min(4, frame // 42)
+    guide_x = 590 - min(90, frame // 3) if frame > 44 else 590
+    original_x = 190 + min(165, max(0, frame - 28) * 2) if frame < 120 else 355
+    original_h, guide_h = 350, 380
+    original_rect = pygame.Rect(original_x - 92, 446 - original_h, 184, original_h)
+    guide_rect = pygame.Rect(guide_x - 94, 446 - guide_h, 188, guide_h)
+    if frame < 154:
+        _draw_animated_boss_model(surface, "original", original_rect, frame, "attack" if phase >= 1 else "idle")
+        _draw_animated_boss_model(surface, "guide_boss", guide_rect, frame, "idle")
+        if 48 <= frame < 112:
+            beam_y = 218 + int(math.sin(frame * .24) * 18)
+            col = (170, 54, 100) if frame % 4 else (239, 198, 174)
+            pygame.draw.line(surface, col, (original_x + 25, beam_y), (guide_x - 55, beam_y - 26), 4)
+            for i in range(4):
+                x = original_x + 35 + i * 48
+                y = beam_y - 4 - i * 6
+                pygame.draw.line(surface, (119, 55, 79), (x, y - 13), (x + 18, y + 13), 2)
+        if 112 <= frame < 154:
+            pygame.draw.line(surface, (194, 57, 76), (guide_x - 40, 220), (guide_x + 35, 282), 4)
+            pygame.draw.line(surface, (194, 57, 76), (guide_x + 35, 220), (guide_x - 40, 282), 4)
+    else:
+        # Guide buckles, then rises with the same hood but a broken voice-line glowing through it.
+        fall = max(0, 206 - (frame - 154) * 3) if frame < 191 else 0
+        guide_rect.y += fall
+        if frame < 193:
+            _draw_animated_boss_model(surface, "guide_boss", guide_rect, frame, "idle")
+        else:
+            corrupt = frame - 193
+            guide_rect = pygame.Rect(305, 446 - min(420, 230 + corrupt * 7), 190, min(420, 230 + corrupt * 7))
+            _draw_animated_boss_model(surface, "guide_boss", guide_rect, frame, "corrupted")
+            for idx in range(5):
+                y = (frame * 17 + idx * 83) % H
+                pygame.draw.line(surface, (133, 28, 50), (0, y), (W, y + int(math.sin(frame*.3+idx)*3)), 1)
+        if frame < 193:
+            _draw_animated_boss_model(surface, "original", original_rect, frame, "attack")
+        else:
+            # The Original is erased from the scene as the corrupted Guide turns toward us.
+            for dx in range(0, 170, 18):
+                y = 110 + ((frame * 11 + dx * 3) % 270)
+                pygame.draw.line(surface, (99, 45, 73), (original_x - 80 + dx, y),
+                                 (original_x - 45 + dx, y), 2)
+    if frame > 212:
+        pulse = (frame - 212) * 5
+        edge = min(90, pulse)
+        pygame.draw.rect(surface, (55, 7, 15), (0, 0, edge, H))
+        pygame.draw.rect(surface, (55, 7, 15), (W - edge, 0, edge, H))
+        pygame.draw.line(surface, (166, 30, 48), (0, 28 + frame % 90), (W, 24 + frame % 90), 1)
+
+
+def _draw_mob_cutscene(surface, kind, frame, big=True):
+    """Short, motif-led first reveal for each ordinary enemy."""
+    surface.fill((4, 4, 7))
+    frame = max(0, int(frame))
+    palette = {
+        "patroller": ((58, 56, 64), (188, 180, 164)), "flyer": ((20, 20, 32), (145, 141, 161)),
+        "chaser": ((26, 23, 32), (156, 57, 59)), "shooter": ((31, 32, 35), (160, 49, 42)),
+        "lurker": ((45, 34, 27), (173, 129, 80)), "crawler": ((22, 21, 27), (177, 58, 51)),
+        "collector": ((44, 39, 35), (173, 134, 81)), "seamstress": ((48, 40, 43), (166, 133, 128)),
+        "pressureman": ((46, 39, 33), (194, 125, 71)), "index": ((33, 37, 39), (153, 132, 91)),
+        "statue": ((75, 75, 72), (202, 194, 167)),
+    }
+    dark, accent = palette.get(kind, ((35, 30, 34), (170, 117, 92)))
+    pulse = 0.5 + 0.5 * math.sin(frame * .65)
+    if kind in ("patroller", "chaser", "statue", "seamstress"):
+        pygame.draw.rect(surface, (16, 13, 16), (250, 34, 300, H - 34))
+        pygame.draw.rect(surface, accent, (250, 34, 300, H - 34), 2)
+        if kind == "statue":
+            for x in (268, 532):
+                pygame.draw.line(surface, (92, 91, 83), (x, 50), (x, H), 3)
+    elif kind in ("flyer", "crawler"):
+        pygame.draw.line(surface, (73, 67, 75), (400, 0), (400, 107), 1)
+        for side in (-1, 1):
+            pygame.draw.line(surface, (67, 61, 69), (400, 94), (400 + side * (250 + frame * 3), 154), 1)
+    else:
+        for x in (105, 400, 695):
+            pygame.draw.rect(surface, (23, 19, 20), (x - 47, 80, 94, H - 80))
+            pygame.draw.rect(surface, accent, (x - 47, 80, 94, H - 80), 1)
+    amount = min(1.0, frame / 10)
+    cx = 400 + int(math.sin(frame * .8) * (16 if frame > 11 else 3))
+    top, bottom = int(236 - 205 * amount), H + 12
+    pygame.draw.ellipse(surface, (2, 2, 4), (cx - 104, bottom - 14, 208, 19))
+    pygame.draw.polygon(surface, dark, [(cx - 27, bottom), (cx - 22, top + 52),
+                     (cx - 12, top + 27), (cx + 14, top + 22), (cx + 30, top + 58), (cx + 36, bottom)])
+    pygame.draw.ellipse(surface, dark, (cx - 18, top, 36, 54))
+    if kind in ("flyer", "crawler", "seamstress"):
+        for side in (-1, 1):
+            bend = int(math.sin(frame * .45 + side) * 12)
+            pygame.draw.lines(surface, dark, False,
+                              [(cx + side * 22, top + 70), (cx + side * 50, top + 128 + bend),
+                               (cx + side * 68, bottom - 22)], 5)
+    else:
+        for side in (-1, 1):
+            pygame.draw.line(surface, dark, (cx + side * 22, top + 70),
+                             (cx + side * (35 + int(pulse * 12)), bottom - 24), 4)
+    if kind == "flyer":
+        for i in range(8):
+            yy = top + 50 + i * 13
+            pygame.draw.line(surface, (80 + i * 4, 77 + i * 3, 94),
+                             (cx - 22 + i % 3 * 3, yy), (cx + 22 - i % 4 * 2, yy), 1)
+    elif kind == "shooter":
+        pygame.draw.circle(surface, accent, (cx + 1, top + 29), 12, 2)
+        pygame.draw.circle(surface, (7, 7, 8), (cx + 1, top + 29), 5)
+    elif kind == "lurker":
+        pygame.draw.rect(surface, accent, (cx - 56, top + 68, 112, 172), 2)
+        pygame.draw.line(surface, accent, (cx, top + 75), (cx, top + 232), 1)
+    elif kind == "crawler":
+        for side in (-1, 1):
+            for dy in (8, 22, 36):
+                pygame.draw.lines(surface, accent, False,
+                                  [(cx + side * 13, top + 62), (cx + side * 42, top + 70 + dy),
+                                   (cx + side * 72, top + 55 + dy)], 2)
+    elif kind in ("collector", "index"):
+        for yy in (top + 94, top + 128, top + 162):
+            pygame.draw.line(surface, accent, (cx - 32, yy), (cx + 31, yy), 2)
+    elif kind == "seamstress":
+        for dx in (-13, 0, 13):
+            pygame.draw.line(surface, accent, (cx + dx, top + 68), (cx + dx - 5, bottom - 26), 1)
+    elif kind == "pressureman":
+        pygame.draw.circle(surface, accent, (cx, top + 30), 11, 1)
+        pygame.draw.line(surface, accent, (cx, top + 30), (cx + int(math.sin(frame * .4) * 8), top + 24), 2)
+    elif kind == "statue":
+        pygame.draw.lines(surface, accent, False,
+                          [(cx - 6, top + 71), (cx + 4, top + 94), (cx - 3, top + 119),
+                           (cx + 5, top + 145)], 2)
+    else:
+        pygame.draw.line(surface, accent, (cx - 5, top + 20), (cx + 5, top + 20), 2)
+    if frame % 4 in (0, 1):
+        y = (frame * 21) % H
+        pygame.draw.line(surface, accent, (0, y), (W, y), 1)
+
+
 def draw_jumpscare(surface, frame, big=True, boss_kind=None):
     """A distorted, too-wide face that fills most of the screen for a moment. Drawn straight onto
     the picture, no separate picture -- safe to call mid-frame at any point."""
@@ -1692,42 +3345,69 @@ def draw_jumpscare(surface, frame, big=True, boss_kind=None):
     cx, cy = W // 2, H // 2
     jitter = random.randint(-10, 10) if big else random.randint(-4, 4)
     scale = 1.0 if big else 0.6
+    if boss_kind in BOSS_MODEL_KINDS:
+        _draw_boss_cutscene(surface, boss_kind, frame, big)
+        return
+    if boss_kind in {"patroller", "flyer", "chaser", "shooter", "lurker", "crawler",
+                     "collector", "seamstress", "pressureman", "index", "statue"}:
+        _draw_mob_cutscene(surface, boss_kind, frame, big)
+        return
     add_glow(surface, cx, cy, int(280 * scale), (60, 15, 15))         # ambient light BEHIND the face, drawn first
     w, h = int(260 * scale), int(300 * scale)
     face = pygame.Rect(cx - w // 2 + jitter, cy - h // 2, w, h)
     palette = {"doorstalker": (143, 126, 112), "beamer": (123, 137, 151),
                "summoner": (160, 133, 115), "guardian": (139, 126, 99),
-               "warden": (153, 126, 139), "secret_boss": (125, 112, 96)}
+               "warden": (153, 126, 139), "secret_boss": (125, 112, 96),
+               "porter": (121, 91, 58), "laundress": (163, 146, 139),
+               "stoker": (171, 70, 42), "index_boss": (106, 148, 153),
+               "original": (151, 68, 105)}
     skin = palette.get(boss_kind, (205, 195, 190))
-    pygame.draw.ellipse(surface, skin, face)
+    # An entity bust replaces the stock floating face: narrow shoulders, a collapsed neck,
+    # and a jaw that hangs out of alignment make the silhouette read before its details.
+    torso = [(cx - int(65 * scale), face.bottom - int(34 * scale)),
+             (cx - int(37 * scale), face.top + int(108 * scale)),
+             (cx, face.top + int(132 * scale)),
+             (cx + int(37 * scale), face.top + int(108 * scale)),
+             (cx + int(65 * scale), face.bottom - int(34 * scale)),
+             (cx + int(94 * scale), H), (cx - int(94 * scale), H)]
+    pygame.draw.polygon(surface, mix(skin, (12, 10, 14), 0.68), torso)
+    head_color = skin if boss_kind is None else mix(skin, (7, 6, 9), 0.58)
+    pygame.draw.ellipse(surface, head_color, face)
+    pygame.draw.arc(surface, mix(skin, (18, 12, 15), .55),
+                    (face.left - 8, face.top + int(170 * scale), face.w + 16, int(90 * scale)),
+                    0, math.pi, max(2, int(5 * scale)))
     for _ in range(6 if big else 3):                             # torn scanlines across the face
         y = random.randint(face.top, face.bottom)
         dx = random.randint(-30, 30)
         pygame.draw.rect(surface, mix(skin, (0, 0, 0), 0.4), (face.left, y, face.w, random.randint(2, 6)))
         pygame.draw.line(surface, (230, 50, 50), (face.left + dx, y), (face.right + dx, y), 1)
         pygame.draw.line(surface, (50, 200, 230), (face.left - dx, y + 2), (face.right - dx, y + 2), 1)
-    eye_w, eye_h = int(34 * scale), int(50 * scale)
-    for ex in (cx - w // 4, cx + w // 4):
-        pygame.draw.ellipse(surface, (5, 5, 6), (ex - eye_w // 2 + jitter, cy - int(30 * scale), eye_w, eye_h))
-    mouth = pygame.Rect(cx - int(70 * scale) + jitter, cy + int(50 * scale), int(140 * scale), int(70 * scale))
-    pygame.draw.ellipse(surface, (10, 6, 8), mouth)
-    for i in range(9 if big else 5):
-        tx = mouth.left + i * mouth.w / (9 if big else 5)
-        pygame.draw.line(surface, (235, 230, 220), (tx, mouth.top), (tx, mouth.top + int(14 * scale)), 2)
+    if boss_kind is None:
+        eye_w, eye_h = int(34 * scale), int(50 * scale)
+        for ex in (cx - w // 4, cx + w // 4):
+            pygame.draw.ellipse(surface, (5, 5, 6), (ex - eye_w // 2 + jitter, cy - int(30 * scale), eye_w, eye_h))
+        mouth = pygame.Rect(cx - int(70 * scale) + jitter, cy + int(50 * scale), int(140 * scale), int(70 * scale))
+        pygame.draw.ellipse(surface, (10, 6, 8), mouth)
+        for i in range(9 if big else 5):
+            tx = mouth.left + i * mouth.w / (9 if big else 5)
+            pygame.draw.line(surface, (235, 230, 220), (tx, mouth.top), (tx, mouth.top + int(14 * scale)), 2)
     for _ in range(3 if big else 1):                              # a couple of extra glitch bars, direct draws only
         y = random.randint(0, H - 10)
         pygame.draw.rect(surface, mix(skin, (0, 0, 0), 0.5), (0, y, W, random.randint(3, 8)))
     # Each boss reveal carries a visual cue from its room design.
     if boss_kind == "doorstalker":
         pygame.draw.line(surface, (35, 22, 22), (cx, face.top), (cx, face.bottom), 9)
-        pygame.draw.circle(surface, (210, 45, 40), (cx, cy), 10)
-        for y in (cy - 55, cy + 55):
+        pygame.draw.ellipse(surface, (4, 4, 6), (cx - 24, cy - 92, 48, 185))
+        pygame.draw.circle(surface, (223, 176, 92), (cx, cy - 27), 13, 3)
+        pygame.draw.line(surface, (223, 176, 92), (cx, cy - 15), (cx, cy + 17), 4)
+        for y in (cy - 110, cy + 116):
             pygame.draw.circle(surface, (46, 35, 31), (cx - 82, y), 8)
             pygame.draw.circle(surface, (46, 35, 31), (cx + 82, y), 8)
     elif boss_kind == "beamer":
-        pygame.draw.circle(surface, (18, 22, 30), (cx, cy), 72, 13)
-        pygame.draw.circle(surface, (220, 50, 47), (cx, cy), 24, 7)
-        pygame.draw.line(surface, (210, 48, 48), (0, cy), (W, cy), 3)
+        pygame.draw.rect(surface, (18, 22, 30), (cx - 94, cy - 112, 188, 186), 12)
+        pygame.draw.circle(surface, (220, 50, 47), (cx, cy - 16), 52, 9)
+        pygame.draw.circle(surface, (242, 229, 199), (cx, cy - 16), 9)
+        pygame.draw.line(surface, (210, 48, 48), (0, cy - 16), (W, cy - 16), 3)
     elif boss_kind == "summoner":
         for dx in range(-72, 73, 24):
             pygame.draw.circle(surface, (222, 214, 196), (cx + dx, face.top + 27), 15)
@@ -1744,6 +3424,8 @@ def draw_jumpscare(surface, frame, big=True, boss_kind=None):
         for dx in (-92, -48, 48, 92):
             pygame.draw.line(surface, (40, 34, 28), (cx + dx, cy - 30), (cx + int(dx * 1.35), face.bottom), 13)
         pygame.draw.rect(surface, (38, 32, 28), (cx - 112, cy - 40, 224, 82), 10)
+        pygame.draw.ellipse(surface, (8, 8, 10), (cx - 36, cy - 58, 72, 103))
+        pygame.draw.line(surface, (186, 158, 103), (cx - 22, cy - 13), (cx + 22, cy - 13), 3)
     elif boss_kind == "warden":
         for dx in (-115, 115):
             for dy in range(-105, 106, 28):
@@ -1760,14 +3442,84 @@ def draw_jumpscare(surface, frame, big=True, boss_kind=None):
         for dy in (31, 60, 89):
             pygame.draw.line(surface, (182, 156, 111), (cx - 60, cy + dy), (cx + 60, cy + dy), 3)
             pygame.draw.line(surface, (45, 37, 34), (cx - 60, cy + dy + 8), (cx + 42, cy + dy + 8), 2)
+    elif boss_kind == "porter":
+        pygame.draw.rect(surface, (66, 49, 34), (cx - 112, face.top + 22, 224, 210), 4)
+        for dx in (-60, 0, 60):
+            pygame.draw.line(surface, (190, 145, 76), (cx + dx, face.top + 72),
+                             (cx + dx + 15, face.bottom - 8), 3)
+            pygame.draw.circle(surface, (210, 169, 91), (cx + dx, face.top + 72), 8, 2)
+        pygame.draw.ellipse(surface, (8, 7, 8), (cx - 39, cy - 32, 78, 106))
+        pygame.draw.rect(surface, (190, 145, 76), (cx - 28, cy + 4, 56, 34), 3)
+    elif boss_kind == "laundress":
+        for dx in (-100, -48, 48, 100):
+            pygame.draw.line(surface, (181, 160, 150), (cx + dx, face.top + 80),
+                             (cx + dx - 12, H), 4)
+        pygame.draw.line(surface, (224, 205, 193), (cx - 130, face.bottom - 52),
+                         (cx + 130, face.bottom - 52), 3)
+        pygame.draw.ellipse(surface, (197, 184, 173), (cx - 54, cy - 91, 108, 126))
+        pygame.draw.line(surface, (58, 42, 45), (cx - 28, cy - 44), (cx - 4, cy - 26), 5)
+        pygame.draw.line(surface, (58, 42, 45), (cx + 28, cy - 44), (cx + 4, cy - 26), 5)
+        pygame.draw.line(surface, (58, 42, 45), (cx - 22, cy + 15), (cx + 25, cy + 4), 4)
+    elif boss_kind == "stoker":
+        for i, height in enumerate((75, 120, 82, 145, 67)):
+            x = cx - 42 + i * 21
+            pygame.draw.line(surface, (30, 22, 22), (x, face.top + 54),
+                             (x - 5, max(0, face.top - height)), 9)
+        pygame.draw.ellipse(surface, (250, 111, 49),
+                            (cx - 50, cy + 40, 100, 90), 5)
+        for side in (-1, 1):
+            pygame.draw.line(surface, (204, 82, 47), (cx + side * 84, cy - 10),
+                             (cx + side * 150, H - 25), 10)
+        pygame.draw.ellipse(surface, (3, 3, 5), (cx - 50, cy - 18, 100, 114))
+        pygame.draw.ellipse(surface, (255, 123, 52), (cx - 26, cy + 8, 52, 43), 5)
+        for crack in (-1, 1):
+            pygame.draw.lines(surface, (234, 103, 52), False,
+                              [(cx + crack * 56, cy - 18), (cx + crack * 35, cy + 8),
+                               (cx + crack * 54, cy + 31)], 4)
+    elif boss_kind == "index_boss":
+        for dx in (-104, 0, 104):
+            pygame.draw.rect(surface, (57, 82, 86), (cx + dx - 30, face.top + 34, 60, 198), 3)
+            for dy in range(62, 210, 24):
+                pygame.draw.line(surface, (150, 190, 184), (cx + dx - 20, face.top + dy),
+                                 (cx + dx + 18, face.top + dy), 2)
+        pygame.draw.rect(surface, (24, 34, 38), (cx - 59, cy - 52, 118, 108), 5)
+        pygame.draw.line(surface, (211, 68, 57), (cx - 42, cy + 6), (cx + 42, cy + 6), 7)
+        pygame.draw.line(surface, (211, 68, 57), (cx, cy - 29), (cx, cy + 43), 5)
+    elif boss_kind == "original":
+        for offset in (-20, -8, 8, 20):
+            pygame.draw.ellipse(surface, (194, 72, 129),
+                                face.inflate(-abs(offset) * 2, -abs(offset)), 2)
+        pygame.draw.rect(surface, (238, 82, 136), (0, cy - 8, W, 3))
+        pygame.draw.ellipse(surface, (2, 2, 5), (cx - 42, cy - 69, 84, 151))
+        pygame.draw.ellipse(surface, (229, 98, 163), (cx - 24, cy - 29, 48, 40), 4)
+        pygame.draw.circle(surface, (251, 223, 239), (cx, cy - 9), 7)
+    elif boss_kind is None:
+        # The Floor 1 death apparition: a black hood around an overexposed, split face,
+        # with arms reaching in from beyond the picture edge.
+        hood = [(cx - 114, cy + 145), (cx - 92, cy - 95), (cx - 35, cy - 171),
+                (cx + 47, cy - 155), (cx + 101, cy - 71), (cx + 121, cy + 145)]
+        pygame.draw.polygon(surface, (14, 11, 17), hood)
+        pygame.draw.polygon(surface, (92, 54, 61), hood, 3)
+        pygame.draw.line(surface, (21, 15, 20), (cx - 165, cy + 6), (cx - 62, cy + 46), 18)
+        pygame.draw.line(surface, (21, 15, 20), (cx + 165, cy + 6), (cx + 58, cy + 46), 18)
+        pygame.draw.line(surface, (211, 189, 164), (cx - 31, cy - 15), (cx - 9, cy + 18), 4)
+        pygame.draw.line(surface, (17, 12, 17), (cx + 3, cy - 25), (cx - 9, cy + 96), 7)
+        for side in (-1, 1):
+            for finger in range(3):
+                fx = cx + side * (115 + finger * 12)
+                pygame.draw.line(surface, (55, 43, 48), (cx + side * 125, cy + 8),
+                                 (fx, H - 10 - finger * 13), 5)
 
 
-def jumpscare_sequence(screen, clock, frames=16, big=True, boss_kind=None):
-    """Blocks for a moment and shows the scare face. Call this the way analog.static_burst is called."""
-    for _ in range(frames):
+def jumpscare_sequence(screen, clock, frames=16, big=True, boss_kind=None, present_frame=None):
+    """Play a brief reveal animation, keeping each boss portrait moving and identifiable."""
+    for frame in range(frames):
         pygame.event.pump()
-        draw_jumpscare(screen, 0, big, boss_kind)
-        pygame.display.flip()
+        draw_jumpscare(screen, frame, big, boss_kind)
+        if present_frame is None:
+            pygame.display.flip()
+        else:
+            present_frame(screen)
         clock.tick(60)
 
 
@@ -1782,9 +3534,6 @@ def draw_surveillance_overlay(surface, frame, boss_kind, phase=1):
             pygame.draw.line(surface, edge, (x, y), (x, y + sy * 19), 3)
     if frame % 60 < 42:
         pygame.draw.circle(surface, (205, 38, 38), (w - 34, 28), 5)
-    if phase >= 3 or boss_kind in ("doorstalker", "guardian"):
-        y = (frame * 13) % h
-        pygame.draw.line(surface, (105, 48, 50), (12, y), (w - 12, y), 1)
 
 
 # ------------------------------------------------------------------

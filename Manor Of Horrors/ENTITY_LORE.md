@@ -2,7 +2,13 @@
 
 ## The Program
 
-The five tapes are an intake-and-copying procedure disguised as an escape test. The player is a living subject whose memories are being recorded to reconstruct a missing person. The Guide is the recording assembled from subjects who chose to stay; its calm instructions are an attempt to keep the player company, shaped by the Program into compliance language. The five Designations are not species. They are escape responses preserved from earlier subjects and split apart so they appear unrelated.
+The ten tapes are an intake-and-copying procedure disguised as an escape test. The player enters as a contract field archivist, sent to recover recordings from the sealed wing after the previous survey team vanished. That job is the Program's cover story: the manor is recording the archivist's movement and memory to reconstruct a missing person. The Guide is assembled from subjects who chose to stay; its calm instructions are an attempt to keep the player company, shaped by the Program into compliance language. The Designations are not species. They are escape responses preserved from earlier subjects and split apart so they appear unrelated.
+
+## The protagonist — The Recorder
+
+The Recorder is a working archivist, not a chosen hero or a blank test dummy. Their narrow oilskin field coat, split tails, shoulder mantle, and cross-body tape recorder are practical gear for documenting a condemned building. The hood hides their face because the tapes have no reliable image of it; the story does not promise a face reveal. Their silhouette should stay lean and upright, with visible legs and a distinct head-to-shoulder break. Avoid a round torso, stacked head-and-body shapes, decorative button rows, and broad cartoon proportions. Movement is economical when still, then coat tails and the recorder strap lag slightly behind turns, jumps, and landings.
+
+The opening instruction says to retrieve the tapes. Room notes slowly contradict the work order: the prior survey team includes the player's handwriting, the timestamps predate their arrival, and the recorder captures sounds before they happen. The reveal is that the current field archivist is also the Program's next subject. Recovering the tapes means recovering evidence of the identity the house is trying to overwrite. This keeps the existing copying experiment and Guide arc, while giving the player a believable reason to enter and a personal stake in getting out.
 
 ## Designations
 

@@ -1,0 +1,39 @@
+{
+  "chapter": "original_route",
+  "material": "stone",
+  "boss": "boss",
+  "boss_intro": true,
+  "boss_name": "THE GUIDE // CORRUPTED",
+  "boss_lore": [
+    ["REEL 00 // RESTORATION FAILED", "The Original attacks the Guide in the sealed archive. The voice does not ask you to run."],
+    ["VOICE MATCH: SUBJECT UNKNOWN", "The hood turns toward the recording lens. It has started repeating your footsteps."]
+  ],
+  "platforms": [
+    [0, 460, 800, 40],
+    [75, 365, 150, 18],
+    [575, 365, 150, 18],
+    [300, 290, 200, 18],
+    [125, 215, 110, 18],
+    [565, 215, 110, 18]
+  ],
+  "pits": [],
+  "key": [735, 120],
+  "door": [20, 150, 50, 90],
+  "monsters": [
+    {
+      "kind": "guide_boss",
+      "x": 590,
+      "y": 370,
+      "size": 86,
+      "speed": 1.5,
+      "range": [145, 655],
+      "attack_interval": 78,
+      "display_name": "THE GUIDE // CORRUPTED"
+    }
+  ],
+  "traps": [],
+  "player_start": [92, 400],
+  "key_from_boss": true,
+  "scroll": "",
+  "world_width": 800
+}

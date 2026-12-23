@@ -95,5 +95,80 @@
       215
     ],
     "difficulty": 1.6
+  },
+  "maintenance_access": {
+    "display_name": "TAPE 06: Maintenance Access",
+    "style": "service",
+    "sky": [
+      23,
+      20,
+      19
+    ],
+    "accent": [
+      153,
+      123,
+      82
+    ],
+    "difficulty": 1.7
+  },
+  "laundry_linen": {
+    "display_name": "TAPE 07: Laundry and Linen",
+    "style": "laundry",
+    "sky": [
+      24,
+      18,
+      22
+    ],
+    "accent": [
+      159,
+      117,
+      106
+    ],
+    "difficulty": 1.82
+  },
+  "boiler_passage": {
+    "display_name": "TAPE 08: Boiler Passage",
+    "style": "boiler",
+    "sky": [
+      26,
+      17,
+      13
+    ],
+    "accent": [
+      190,
+      101,
+      54
+    ],
+    "difficulty": 1.95
+  },
+  "records_cage": {
+    "display_name": "TAPE 09: Records Cage",
+    "style": "records",
+    "sky": [
+      17,
+      20,
+      24
+    ],
+    "accent": [
+      118,
+      145,
+      153
+    ],
+    "difficulty": 2.08
+  },
+  "original_route": {
+    "display_name": "TAPE 10: The Original Route",
+    "style": "original",
+    "sky": [
+      19,
+      15,
+      18
+    ],
+    "accent": [
+      169,
+      85,
+      74
+    ],
+    "difficulty": 2.2
   }
 }

@@ -1,9 +1,8 @@
 """
 analog.py - the old-VHS look for Hallowed Grounds.
 
-NORMAL rooms look clean: a very light scanline texture, dark corners, and the
-REC label + timecode. The heavy glitching (static, sliding picture strips) is
-RESERVED for mini-boss and boss fights.
+Rooms keep a light scanline texture, dark corners, and the REC label + timecode.
+Boss rooms use their own colored domain art and do not add static or picture tears.
 
 Put this file next to manor.py. The functions you'll use:
 
@@ -13,7 +12,7 @@ Put this file next to manor.py. The functions you'll use:
     analog.draw(screen, tape_number)    - EVERY frame, LAST, right before pygame.display.flip()
     analog.static_burst(screen, clock)  - a short blast of TV static (for screen transitions)
 
-In rooms.json, add  "boss": "mini"  or  "boss": "boss"  to a room to turn the glitch on for it.
+The set_boss call remains available for compatibility with room data and older builds.
 
 Try it without the game:   python3 analog.py
 """
@@ -27,20 +26,12 @@ NORMAL_SCANLINES = True      # False = a completely clean picture in normal room
 _ready = False
 _size = (800, 500)
 _scan_light = None    # faint scanlines for normal rooms
-_scan_full = None     # strong scanlines for boss fights
 _vignette = None
 _noise_frames = []
 _font = None
 _frame = 0            # counts frames, used for the timecode and blinking dot
 _level = 0            # chapter number
 _boss = 0             # 0 = normal, 1 = mini boss, 2 = boss
-_glitch_left = 0      # frames of glitch still to show
-_glitch = None        # (y, height, x_shift) of the current glitch band
-
-# How bad the tape gets DURING boss fights:      (index = boss level 1 or 2)
-_BOSS_GLITCH_CHANCE = {1: 0.010, 2: 0.030}   # chance per frame that a glitch starts
-_BOSS_STATIC_ALPHA = {1: 12, 2: 28}          # constant static (0-255)
-
 
 def _make_scanlines(w, h, alpha):
     s = pygame.Surface((w, h), pygame.SRCALPHA)
@@ -78,11 +69,10 @@ def _make_noise_frame(w, h):
 
 def init(screen):
     """Call once, right after pygame.display.set_mode()."""
-    global _ready, _size, _scan_light, _scan_full, _vignette, _noise_frames, _font
+    global _ready, _size, _scan_light, _vignette, _noise_frames, _font
     _size = screen.get_size()
     w, h = _size
     _scan_light = _make_scanlines(w, h, 22)
-    _scan_full = _make_scanlines(w, h, 60)
     _vignette = _make_vignette(w, h)
     _noise_frames = [_make_noise_frame(w, h) for _ in range(8)]
     _font = pygame.font.Font(None, 24)
@@ -90,20 +80,19 @@ def init(screen):
 
 
 def set_level(level):
-    """Chapter number 0-4. Later chapters make boss glitching slightly nastier."""
+    """Remember the active chapter number for callers that share the old interface."""
     global _level
     _level = max(0, min(4, int(level)))
 
 
 def set_boss(boss):
-    """0 = normal room, 1 = mini boss, 2 = boss. Also accepts "mini", "boss" or True."""
-    global _boss, _glitch_left
+    """Accept the old room flag while keeping the boss picture clean."""
+    global _boss
     if boss == "mini":
         boss = 1
     elif boss is True or boss == "boss":
         boss = 2
     _boss = boss if boss in (1, 2) else 0
-    _glitch_left = 0
 
 
 def reset_timecode():
@@ -112,8 +101,6 @@ def reset_timecode():
 
 
 def _timecode():
-    if _boss and _glitch_left > 0:
-        return "--:--:--"                   # the timecode breaks during a glitch
     seconds = _frame // 60
     return "%02d:%02d:%02d" % (seconds // 3600, (seconds // 60) % 60, seconds % 60)
 
@@ -125,34 +112,15 @@ def _text(screen, msg, x, y, color=(235, 235, 235)):
 
 def draw(screen, tape_number=1):
     """Call every frame, LAST, right before pygame.display.flip()."""
-    global _frame, _glitch_left, _glitch
+    global _frame
     if not _ready:
         return
     _frame += 1
     w, h = _size
 
-    if _boss:
-        # 1. Tracking glitch: a horizontal strip of the picture slides sideways
-        chance = _BOSS_GLITCH_CHANCE[_boss] * (1 + 0.25 * _level)
-        if _glitch_left == 0 and random.random() < chance:
-            _glitch_left = random.randint(4, 9)
-            _glitch = (random.randint(0, h - 40), random.randint(8, 34),
-                       random.choice((-1, 1)) * random.randint(6, 28))
-        if _glitch_left > 0:
-            y, bh, dx = _glitch
-            strip = screen.subsurface((0, y, w, bh)).copy()
-            screen.blit(strip, (dx, y))
-            _glitch_left -= 1
-
-        # 2. Constant static
-        noise = random.choice(_noise_frames)
-        noise.set_alpha(_BOSS_STATIC_ALPHA[_boss])
-        screen.blit(noise, (0, 0))
-
-        # 3. Strong scanlines and extra-dark corners
-        screen.blit(_scan_full, (0, 0))
-        screen.blit(_vignette, (0, 0))
-    elif NORMAL_SCANLINES:
+    # Boss fights keep the mansion's colored domain art fully readable. The old
+    # boss branch added moving picture tears and random grain over attacks.
+    if NORMAL_SCANLINES:
         screen.blit(_scan_light, (0, 0))
 
     # Dark corners (always)
@@ -166,7 +134,7 @@ def draw(screen, tape_number=1):
     _text(screen, _timecode(), w - 120, 34)
 
 
-def static_burst(screen, clock, frames=30, reveal=True):
+def static_burst(screen, clock, frames=30, reveal=True, present_frame=None):
     """Blocks for a moment and shows TV static (used between screens).
     reveal=True : static fades away, showing the screen
     reveal=False: static fades IN and covers the screen"""
@@ -181,7 +149,10 @@ def static_burst(screen, clock, frames=30, reveal=True):
         noise = random.choice(_noise_frames)
         noise.set_alpha(alpha)
         screen.blit(noise, (0, 0))
-        pygame.display.flip()
+        if present_frame is None:
+            pygame.display.flip()
+        else:
+            present_frame(screen)
         clock.tick(60)
 
 

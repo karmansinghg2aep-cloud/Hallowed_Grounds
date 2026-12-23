@@ -6,7 +6,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parent
-DATA_FILES = ("chapters.json", "rooms.json", "extras.json", "secret_boss.json")
+DATA_FILES = ("chapters.json", "rooms.json", "extras.json", "secret_boss.json", "guide_boss.json")
 
 
 def main():
@@ -32,6 +32,9 @@ def main():
     for filename in DATA_FILES:
         command.extend(("--add-data", str(ROOT / "data" / filename) + os.pathsep + "data"))
     command.extend(("--add-data", str(ROOT / "assets" / "hallowed_grounds_icon.png") + os.pathsep + "assets"))
+    texture_dir = ROOT / "assets" / "room_textures"
+    if texture_dir.is_dir():
+        command.extend(("--add-data", str(texture_dir) + os.pathsep + "assets/room_textures"))
     command.append(str(ROOT / "manor.py"))
     print("Building Hallowed Grounds for %s..." % sys.platform)
     environment = os.environ.copy()

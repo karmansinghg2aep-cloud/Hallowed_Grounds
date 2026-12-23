@@ -84,7 +84,12 @@ WIDTH, HEIGHT = 800, 500
 FPS = 60
 FULLSCREEN = False
 _F11_HELD = False
+_WINDOWED_SIZE = (WIDTH, HEIGHT)
+_PRESENT_SIZE = None
+_PRESENT_SURFACE = None
 BEAM_SAFE_LANE = 128  # The Signal cannot reach the two marked wall-side shelters.
+BOSS_KINDS = frozenset(("doorstalker", "beamer", "summoner", "guardian", "warden",
+                        "secret_boss", "guide_boss", "porter", "laundress", "stoker", "index_boss", "original"))
 
 # Player feel. Change these to change how the game plays!
 PLAYER_W, PLAYER_H = 28, 40
@@ -119,7 +124,7 @@ HUSH_SPEED = 2.0           # how fast the Hush roams the room
 HUSH_RANGE = 230           # how close (pixels, sideways) it has to be to swallow the sound
 HUSH_FADE_FRAMES = 120     # the sound fades away over 2 seconds. That fade is the warning.
 
-BUILD = "build 10: the Unmoored"                    # shown in the window title so you can tell which file is running
+BUILD = "build 19: Guide's Last Recording"              # shown in the window title so you can tell which file is running
 
 # Visual switches. True = shown, False = hidden.
 PLAYER_PUFFS = False        # the round dust puffs when you jump, land and walk (they come from visuals.py)
@@ -214,6 +219,80 @@ GUIDE_LINES = [
     "The gaps in this recording are harmless. The Auditor will confirm this.",
     "The Program does not end when the tape does. It has never once ended.",
 ]
+JOURNAL_ENTITIES = [
+    ("guide", "THE GUIDE", "A calm voice assembled from overlapping recordings. No complete portrait survives; this model is only a reconstruction.",
+     "Its directions are usually useful. Their reassurance is not proof that you are safe.",
+     "Listen for the rule in each room, but trust what you see and hear over the voice."),
+    ("guide_boss", "THE GUIDE // CORRUPTED", "A hooded figure built from the same overlapping recordings as the voice. Its face remains a featureless absence until the signal tears through it.",
+     "The Original attacks it in the unlisted archive. After the corruption, it repeats the player's own steps as floor waves.",
+     "Read the floor marks, jump each wave, and strike only when the voice falls quiet."),
+    ("patroller", "DESIGNATION 01 // THE REPEATER", "A blank-faced figure in a worn coverall, walking the same route until the recording thins.",
+     "It follows its route rather than adapting to yours.",
+     "Study its timing, then pass while it is moving away."),
+    ("flyer", "DESIGNATION 02 // THE FALL", "A human outline made of broken frames, hanging where a body should fall.",
+     "A rising whine and a tearing image mark the place it is about to strike.",
+     "Move out of its marked drop lane, then keep moving after it commits."),
+    ("chaser", "DESIGNATION 03 // THE STILL", "A folded subject that can be mistaken for abandoned furniture until proximity wakes it.",
+     "It reacts to distance and unfolds into a fast pursuit.",
+     "Keep space between you. Use platforms and room length to break contact."),
+    ("shooter", "DESIGNATION 04 // THE LENS", "A battered surveillance camera on a narrow tripod. Its monitor carries a delayed trace of the room.",
+     "When it aligns with you, it records your position and fires along that line.",
+     "Break alignment and move before the shot reaches the recorded lane."),
+    ("lurker", "THE LURKER", "A wardrobe whose center seam opens like a mouth when its warning begins.",
+     "It lunges from its hiding place after the seam starts to widen.",
+     "Treat a changing seam as an attack tell; get clear of its door line."),
+    ("crawler", "THE CRAWLER", "A many-jointed body clinging above the route, connected to the ceiling by a fine filament.",
+     "It waits above a chosen floor position before dropping.",
+     "Watch the floor marker and leave the drop point."),
+    ("collector", "THE COLLECTOR", "A linen cart with a dark opening beneath its canvas and fingers reaching below the hem.",
+     "It hunts loose coins and can be stunned by a stomp.",
+     "Do not let it carry off valuables; use a stomp when it closes in."),
+    ("seamstress", "THE SEAMSTRESS", "A shrouded figure whose thin arms and hanging threads reach farther than its body suggests.",
+     "It marks a horizontal sweep before dragging its stitched hem through the lane.",
+     "Jump over the marked line or move to a clear height."),
+    ("pressureman", "THE PRESSUREMAN", "A narrow, gauge-faced figure that stores pressure behind a cracked glass dial.",
+     "Its warning builds before a floor vent erupts.",
+     "Leave the marked vent lane before the pressure releases."),
+    ("index", "THE INDEX", "A filing cabinet that learned to stand. Its drawer labels do not stay aligned between frames.",
+     "It marks a lane and stamps the recorded position.",
+     "Move away from the warning mark before the stamp falls."),
+    ("statue", "THE UNMOORED", "A body-trial subject fixed into a brittle stone shell, still awake beneath it.",
+     "It approaches in darkness. Sustained flashlight exposure makes the shell deteriorate.",
+     "Keep the beam on it for three seconds when it moves; do not let it touch you."),
+    ("doorstalker", "THE GLITCH", "A figure that appears inside a door frame as if the house has misplaced part of its body.",
+     "It marks a door, rushes through your previous position, then repeats the pass.",
+     "Dodge both rushes. Strike the keyhole after it crashes and is exposed."),
+    ("beamer", "THE SIGNAL", "A projector-shaped presence with a single lens and a beam that divides the room.",
+     "Its bright sweep covers the center while the wall-side shelters remain safe.",
+     "Wait at either wall during the beam; touch its pale lens when it stops."),
+    ("summoner", "THE COUNSEL", "A dead courtroom figure carrying the marks of a clerk, a gavel, and an unfinished ruling.",
+     "It stamps a target lane and periodically sends a three-paper volley.",
+     "Jump clear of the seal, dodge the volley, then strike during its recovery."),
+    ("guardian", "THE GATE", "A sealed-threshold sentinel whose weight and bars define the arena.",
+     "It patrols slowly, then commits to a ground slam.",
+     "Avoid its sides and land on it when the recovery opens."),
+    ("warden", "THE RECORD", "A hooded record keeper surrounded by a ledger grid of failed exits.",
+     "Its phases change the room and its attack pattern; later phases pursue more aggressively.",
+     "Read each phase's warning, keep moving through safe gaps, and strike only when its core opens."),
+    ("secret_boss", "THE WITNESS", "A sealed cabinet-shaped presence with one eye set behind the evidence it kept.",
+     "It guards the unlisted file and punishes predictable movement.",
+     "Watch the warning marks and use the opening after its committed attack."),
+    ("porter", "THE PORTER", "A hunched bellhop fused to a key rack, moving through a corridor of numbered doors.",
+     "It marks a route and slams through the selected door lane.",
+     "Read the door tell, leave that lane, and approach while it recovers."),
+    ("laundress", "THE LAUNDRESS", "A tall shroud behind hanging linen, with a face that appears pressed into the cloth.",
+     "It sweeps two hanging lanes across the arena.",
+     "Track both marked sheets and move through the open lane before the sweep."),
+    ("stoker", "THE STOKER", "A charred boiler apparition with a vent crown and a furnace slit under its ribs.",
+     "Pressure builds before it vents heat through the marked floor lane.",
+     "Leave the lane during the pressure warning and return after the vent."),
+    ("index_boss", "THE INDEX", "A towering records clerk made from cabinets, labels, and a red stamp mark.",
+     "It records a lane, then stamps it; later attacks can add a second mark.",
+     "Move away from each recorded lane before the stamp falls."),
+    ("original", "THE ORIGINAL", "A faceless negative silhouette in repeated frames, with an echo of every earlier recording.",
+     "It records positions and replays them as overlapping danger lanes.",
+     "Do not return to an echo mark when the replay begins; use the clear gaps."),
+]
 GAME_OVER_LINES = [
     "SUBJECT %d NOT RECOVERED. This footage has been marked for reuse.",
     "Please remain still. The Auditor has already filed your position.",
@@ -221,7 +300,6 @@ GAME_OVER_LINES = [
     "TRACKING LOST. Rewinding to the last approved frame. This is routine.",
     "You left the marked path. Subject %d also left the marked path.",
 ]
-LOOP_NOTE = "NOTE 00 [SCRATCHED] THIS ROOM LOOKED SMALLER THE LAST TIME. I KEEP COUNTING THE SAME NUMBER."
 
 # Filled in when the game starts (see load_game_data / load_settings)
 CHAPTERS = {}          # chapter id -> its info from chapters.json
@@ -229,18 +307,18 @@ CHAPTER_ORDER = []     # chapter ids in file order (tape 1, tape 2, ...)
 ROOMS = []             # every room from rooms.json
 EXTRAS = {}            # everything from extras.json (notes, secrets, safe rooms...)
 FIRST_SEEN_KIND = {}   # monster kind -> index of the first room it appears in (for a one-time jumpscare)
-RUN = {"battery": BATTERY_MAX}     # the flashlight battery is carried from room to room
+RUN = {"battery": BATTERY_MAX, "gold": 0, "shop_items": [], "final_shop_seen": False}
 ARTIFACTS = ("bell_clapper", "sealed_writ", "negative_frame")
+GUIDE_RESTORATION_FILES = ("NOTE 07 [SCRATCHED]", "NOTE 15 [FORM]", "NOTE 29 [SCRATCHED]")
 SECRET_BOSS_ROOM = None
+GUIDE_BOSS_ROOM = None
 
 # These are saved in settings.json, so they survive quitting:
 #   subject_count  the Subject number. It NEVER resets.
-#   loops          how many times the player chose STAY at the ending
-#   ending         "", "stay" or "let_go"  (the last choice they made)
 #   secrets        room numbers whose secret wall has been opened
 #   twist_done     True once the "retired Subject number" has been shown (it only happens once)
 DEFAULT_SETTINGS = {"volume": 70, "chapter_intros": True, "difficulty": "normal",
-                    "subject_count": 0, "loops": 0, "ending": "", "secrets": [], "twist_done": False,
+                    "subject_count": 0, "secrets": [], "twist_done": False,
                     "unlocked_titles": [], "active_title": ""}
 TITLE_REWARDS = {
     "FIRST FOOTAGE": "Escape the first room. Sprint uses less stamina.",
@@ -250,6 +328,7 @@ TITLE_REWARDS = {
     "STILL HERE": "Finish the first tape. Stamina recovers faster.",
     "BELOW THE RECORD": "Reach the final tape. Flashlight drains more slowly.",
     "NO EXIT": "Finish the full game. Boss hits deal extra damage.",
+    "THE GUIDE REMEMBERED": "Defeat the corrupted Guide. Its weak point takes one extra hit of damage.",
     "<dev>": "A private title. Press Tab in a room to skip it.",
 }
 settings = dict(DEFAULT_SETTINGS)
@@ -340,8 +419,11 @@ def load_game_data():
                  'Did chapters.json get copied into rooms.json by mistake?' % type(rooms).__name__)
     ROOMS[:] = rooms
     global SECRET_BOSS_ROOM
+    global GUIDE_BOSS_ROOM
     secret_boss_path = os.path.join(DATA_DIR, "secret_boss.json")
     SECRET_BOSS_ROOM = load_json("secret_boss.json") if os.path.isfile(secret_boss_path) else None
+    guide_boss_path = os.path.join(DATA_DIR, "guide_boss.json")
+    GUIDE_BOSS_ROOM = load_json("guide_boss.json") if os.path.isfile(guide_boss_path) else None
     validate_data()
     load_extras()
     FIRST_SEEN_KIND.clear()
@@ -359,6 +441,14 @@ def validate_data():
         for field in needed:
             if field not in room:
                 sys.exit('rooms.json: room %d is missing "%s".' % (i + 1, field))
+        try:
+            room_width = int(room.get("world_width", WIDTH))
+        except (TypeError, ValueError):
+            sys.exit("rooms.json: room %d has an invalid world_width." % (i + 1))
+        if room_width < WIDTH or room_width > 12000:
+            sys.exit("rooms.json: room %d world_width must be between %d and 12000." % (i + 1, WIDTH))
+        if room.get("material") not in (None, "wood", "plaster", "stone", "earth", "tile"):
+            sys.exit("rooms.json: room %d has an unknown material." % (i + 1))
         if room["chapter"] not in CHAPTERS:
             sys.exit('rooms.json: room %d uses chapter "%s", which is not in chapters.json.'
                      % (i + 1, room["chapter"]))
@@ -384,13 +474,11 @@ def load_settings():
     if settings.get("difficulty") not in PRESETS:
         settings["difficulty"] = "normal"
     # Counters must always be whole numbers that are never negative, even if the file was edited by hand.
-    for key in ("subject_count", "loops"):
+    for key in ("subject_count",):
         try:
             settings[key] = max(0, int(settings.get(key, 0)))
         except (TypeError, ValueError):
             settings[key] = 0
-    if settings.get("ending") not in ("", "stay", "let_go"):
-        settings["ending"] = ""
     secrets = settings.get("secrets")
     settings["secrets"] = [s for s in secrets if isinstance(s, int)] if isinstance(secrets, list) else []
     settings["twist_done"] = bool(settings.get("twist_done", False))
@@ -421,12 +509,18 @@ def read_save(slot):
             "collected_scrolls": [c for c in data.get("collected_scrolls", []) if isinstance(c, str)],
             "collected_artifacts": [c for c in data.get("collected_artifacts", []) if c in ARTIFACTS],
             "secret_boss_defeated": bool(data.get("secret_boss_defeated", False)),
+            "guide_boss_defeated": bool(data.get("guide_boss_defeated", False)),
+            "gold": max(0, int(data.get("gold", 0))),
+            "shop_items": [item for item in data.get("shop_items", [])
+                           if item in ("binding_bell", "iron_vow")],
+            "final_shop_seen": bool(data.get("final_shop_seen", False)),
         }
     except (FileNotFoundError, json.JSONDecodeError, ValueError, TypeError, AttributeError):
         return None
 
 
-def write_save(slot, room_index, lives, collected, collected_artifacts=None, secret_boss_defeated=False):
+def write_save(slot, room_index, lives, collected, collected_artifacts=None,
+               secret_boss_defeated=False, guide_boss_defeated=False):
     migrate_legacy_user_data()
     write_json_atomically(save_path(slot), {
         "room_index": room_index,
@@ -434,6 +528,10 @@ def write_save(slot, room_index, lives, collected, collected_artifacts=None, sec
         "collected_scrolls": collected,
         "collected_artifacts": list(collected_artifacts or []),
         "secret_boss_defeated": bool(secret_boss_defeated),
+        "guide_boss_defeated": bool(guide_boss_defeated),
+        "gold": max(0, int(RUN.get("gold", 0))),
+        "shop_items": list(RUN.get("shop_items", [])),
+        "final_shop_seen": bool(RUN.get("final_shop_seen", False)),
     })
 
 
@@ -507,18 +605,46 @@ def wrap_text(text, font, max_width):
     return lines
 
 
-def present(screen, tape_no):
-    """Puts the finished picture on screen; F11 toggles a display-filling fullscreen mode."""
-    global FULLSCREEN, _F11_HELD
+def display_frame(screen):
+    """Scale the fixed game canvas into the current window and present it."""
+    global FULLSCREEN, _F11_HELD, _WINDOWED_SIZE, _PRESENT_SIZE, _PRESENT_SURFACE
     keys = pygame.key.get_pressed()
     f11_down = keys[pygame.K_F11]
     if f11_down and not _F11_HELD:
-        FULLSCREEN = not FULLSCREEN
-        flags = pygame.SCALED | (pygame.FULLSCREEN if FULLSCREEN else pygame.RESIZABLE)
-        pygame.display.set_mode((WIDTH, HEIGHT), flags)
+        display = pygame.display.get_surface()
+        if FULLSCREEN:
+            pygame.display.set_mode(_WINDOWED_SIZE, pygame.RESIZABLE)
+            FULLSCREEN = False
+        else:
+            if display is not None:
+                _WINDOWED_SIZE = display.get_size()
+            pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+            FULLSCREEN = True
+        _PRESENT_SIZE = None
+        _PRESENT_SURFACE = None
     _F11_HELD = f11_down
-    analog.draw(screen, tape_no)
+    display = pygame.display.get_surface()
+    if display is None:
+        return
+    display_w, display_h = display.get_size()
+    scale = min(display_w / WIDTH, display_h / HEIGHT)
+    frame_w = max(1, int(WIDTH * scale))
+    frame_h = max(1, int(HEIGHT * scale))
+    target_size = (frame_w, frame_h)
+    if _PRESENT_SIZE != target_size:
+        _PRESENT_SIZE = target_size
+        _PRESENT_SURFACE = pygame.Surface(target_size).convert()
+    pygame.transform.scale(screen, target_size, _PRESENT_SURFACE)
+    display.fill((0, 0, 0))
+    display.blit(_PRESENT_SURFACE, ((display_w - frame_w) // 2,
+                                    (display_h - frame_h) // 2))
     pygame.display.flip()
+
+
+def present(screen, tape_no):
+    """Apply the tape overlay, then scale the fixed game canvas to the display."""
+    analog.draw(screen, tape_no)
+    display_frame(screen)
 
 
 def chapter_number(room):
@@ -586,6 +712,7 @@ def build_monsters(room, difficulty, index=None, strip=False):
     monsters = []
     for cfg in room.get("monsters", []):
         cfg = dict(cfg)
+        cfg.setdefault("display_name", room.get("boss_name", ""))
         if "speed" in cfg:
             cfg["speed"] = cfg["speed"] * difficulty * p["monster_speed"]
         if "detect_radius" in cfg:
@@ -638,23 +765,70 @@ def build_monsters(room, difficulty, index=None, strip=False):
 # ---------- Traps ----------
 def room_platforms(room):
     """The room's solid platforms. Any "pits" cut holes out of the floor: "pits": [[x, width], ...]."""
+    room_width = max(WIDTH, int(room.get("world_width", WIDTH)))
     plats = [list(p) for p in room["platforms"]]
     pits = sorted(room.get("pits", []))
     if not pits:
         return plats
     out = []
     for p in plats:
-        if p[0] == 0 and p[1] == 460 and p[2] == 800:          # the full floor
+        if p[0] == 0 and p[1] == 460 and p[2] == room_width:  # the full floor
             x = 0
             for px, pw in pits:
                 if px > x:
                     out.append([x, 460, px - x, p[3]])
                 x = px + pw
-            if x < 800:
-                out.append([x, 460, 800 - x, p[3]])
+            if x < room_width:
+                out.append([x, 460, room_width - x, p[3]])
         else:
             out.append(p)
     return out
+
+
+def gold_spawn_positions(room, index):
+    """Choose stable, reachable coin spots on existing platforms, clear of obvious hazards."""
+    if room.get("boss_intro"):
+        return []
+    room_width = max(WIDTH, int(room.get("world_width", WIDTH)))
+    rng = random.Random(6203 + index * 97)
+    amount = 2 if index % 3 == 1 else 1
+    candidates = []
+    start = pygame.Rect(*room["player_start"], PLAYER_W, PLAYER_H).inflate(110, 70)
+    door = pygame.Rect(*room["door"]).inflate(90, 40)
+    key = pygame.Rect(room["key"][0], room["key"][1], KEY_SIZE, KEY_SIZE).inflate(50, 35)
+    protected = [start, door, key]
+    if "scroll_pos" in room:
+        protected.append(pygame.Rect(*room["scroll_pos"], TAPE_W, TAPE_H).inflate(40, 30))
+    for trap in room.get("traps", []):
+        protected.append(pygame.Rect(trap["x"] - 48, trap["y"] - 28,
+                                     trap["w"] + 96, trap.get("h", 14) + 56))
+    for monster in room.get("monsters", []):
+        size = int(monster.get("size", 34))
+        protected.append(pygame.Rect(int(monster.get("x", 0)) - 70,
+                                     int(monster.get("y", 0)) - 45, size + 140, size + 90))
+    for x, y, w, h in room_platforms(room):
+        if w < 62 or y < 70:
+            continue
+        for fraction in (0.28, 0.50, 0.72):
+            cx = x + int(w * fraction)
+            rect = pygame.Rect(cx - 9, y - 26, 18, 18)
+            if rect.left < 12 or rect.right > room_width - 12:
+                continue
+            if any(rect.colliderect(blocked) for blocked in protected):
+                continue
+            if any(rect.colliderect(pygame.Rect(px - 12, 0, pw + 24, HEIGHT))
+                   for px, pw in room.get("pits", [])):
+                continue
+            candidates.append((cx, y - 26))
+    rng.shuffle(candidates)
+    chosen = []
+    for cx, cy in candidates:
+        if any(abs(cx - ox) < 95 and abs(cy - oy) < 55 for ox, oy in chosen):
+            continue
+        chosen.append((cx, cy))
+        if len(chosen) == amount:
+            break
+    return chosen
 
 
 def trap_active(trap, frame):
@@ -792,8 +966,6 @@ def plan_extras(room, index, collected_artifacts=None):
             taken.append(spot.inflate(30, 0))
 
     text = EXTRAS.get("notes", {}).get(str(room_no))
-    if text is None and room_no == 1 and settings.get("loops", 0) > 0:
-        text = LOOP_NOTE
     if text and not boss:
         spot = place_on_floor(view, 20, 16, taken, rng)
         if spot is None:
@@ -887,11 +1059,13 @@ class Monster:
     flyer      patrols sideways while bobbing up and down  (despair)
     chaser     sleeps until you are close, then chases     (rage)
     shooter    stands still, fires when you are level      (envy)
-    plus the five bosses: doorstalker, beamer, summoner, guardian, warden.
+    collector steals loose tokens; seamstress, pressureman and index use fixed,
+    telegraphed danger zones. Bosses include doorstalker, beamer, summoner, guardian, warden.
     """
 
     def __init__(self, cfg):
         self.kind = cfg["kind"]
+        self.display_name = cfg.get("display_name", "")
         self.x = float(cfg["x"])
         self.y = float(cfg["y"])
         self.base_y = self.y
@@ -936,13 +1110,27 @@ class Monster:
         self.projectile_speed = cfg.get("projectile_speed", 5)
         self.cooldown = self.fire_interval
         self.aligned = False
+        self.attack_flash = 0
         boss_health = {"doorstalker": 4, "beamer": 4, "summoner": 4,
-                       "guardian": 4, "warden": 5, "secret_boss": 6}.get(self.kind, 1)
+                       "guardian": 4, "warden": 5, "secret_boss": 6, "guide_boss": 8,
+                       "porter": 4, "laundress": 4, "stoker": 4,
+                       "index_boss": 5, "original": 6}.get(self.kind, 1)
         self.boss_hp_max = boss_health
         self.boss_hp = boss_health
         self.exposed_timer = 0
         self.boss_hit_cooldown = 0
         self.relic_exposed = 0
+        self.attack_lane = 400
+        self.attack_lane2 = 400
+        self.pattern_step = 0
+        self.echo_positions = []
+        self.last_recorded_x = self.x
+        if self.kind in ("porter", "laundress", "stoker", "index_boss", "original"):
+            self.w = self.h = self.size
+            self.state = "idle"
+            self.timer = 96
+            self.warning_time = 60
+            self.attack_width = 112
         # doorstalker (boss): lives inside door-frames, telegraphs, then dashes through one of them
         self.doors = cfg.get("doors", [])
         self.telegraph_time = cfg.get("telegraph", 55)
@@ -969,12 +1157,14 @@ class Monster:
         self.verdict_count = 0
         # guardian (boss): slow patrol, defeated by landing on top of it; hurts if touched from the side
         self.defeated = False
-        if self.kind in ("beamer", "summoner", "guardian", "secret_boss"):
+        self.carrying_coin = False
+        self.stunned_timer = 0
+        if self.kind in ("beamer", "summoner", "guardian", "secret_boss", "guide_boss"):
             self.w = self.h = self.size
             self.state = "idle"
             self.timer = cfg.get("beam_telegraph", 60) if self.kind == "beamer" else self.verdict_interval
             self.beam_active = False
-        if self.kind in ("guardian", "secret_boss"):
+        if self.kind in ("guardian", "secret_boss", "guide_boss"):
             self.state = "stalking"
             self.timer = cfg.get("attack_interval", 100)
             self.special_mode = False
@@ -995,6 +1185,14 @@ class Monster:
             self.aligned = False
             self.align_tolerance = cfg.get("align_tolerance", 44)
             self.just_entered_phase = 1    # play_room watches this to trigger one-time phase effects
+
+        if self.kind in ("seamstress", "pressureman", "index"):
+            self.state = "idle"
+            self.timer = cfg.get("interval", 180)
+            self.warning_time = cfg.get("warning", 66)
+            self.attack_x = self.x
+            self.attack_width = cfg.get("attack_width", 130)
+            self.recorded_x = self.x
 
     @property
     def rect(self):
@@ -1017,6 +1215,24 @@ class Monster:
         """The Counsel's visible floor-seal danger area while the gavel falls."""
         if self.kind == "summoner" and self.state == "sentence" and not self.defeated:
             return pygame.Rect(int(self.verdict_x - 56), int(self.verdict_y - 12), 112, 24)
+        if self.kind == "seamstress" and self.state == "sweep" and not self.defeated:
+            return pygame.Rect(int(self.attack_x - self.attack_width // 2), 366,
+                               int(self.attack_width), 88)
+        if self.kind == "pressureman" and self.state == "vent" and not self.defeated:
+            return pygame.Rect(int(self.attack_x - 34), 174, 68, 280)
+        if self.kind == "index" and self.state == "stamp" and not self.defeated:
+            return pygame.Rect(int(self.attack_x - 38), 392, 76, 62)
+        if self.kind == "porter" and self.state == "slam" and not self.defeated:
+            return pygame.Rect(int(self.attack_lane - 54), 392, 108, 68)
+        if self.kind == "laundress" and self.state == "sweep" and not self.defeated:
+            return pygame.Rect(int(self.attack_lane - self.attack_width // 2), 92,
+                               self.attack_width, 368)
+        if self.kind == "stoker" and self.state == "vent" and not self.defeated:
+            return pygame.Rect(int(self.attack_lane - 40), 174, 80, 286)
+        if self.kind == "index_boss" and self.state == "stamp" and not self.defeated:
+            return pygame.Rect(int(self.attack_lane - 52), 388, 104, 72)
+        if self.kind == "original" and self.state == "replay" and not self.defeated:
+            return pygame.Rect(int(self.attack_lane - 58), 388, 116, 72)
         return None
 
     @property
@@ -1030,10 +1246,12 @@ class Monster:
             return self.state == "exposed"
         if self.kind == "summoner":
             return self.state == "open"
-        if self.kind in ("guardian", "secret_boss"):
+        if self.kind in ("guardian", "secret_boss", "guide_boss"):
             return self.state == "stunned"
         if self.kind == "warden":
             return self.phase == 3 and self.exposed_timer > 0
+        if self.kind in ("porter", "laundress", "stoker", "index_boss", "original"):
+            return self.state == "open"
         return False
 
     def _distance_to(self, player):
@@ -1067,10 +1285,12 @@ class Monster:
                 "size": size, "turn_rate": homing}
 
     def update(self, player, projectiles, hidden=False, noise=None, facing=1,
-               dark=False, flashlight_dir=1, flashlight_radius=LIGHT_R_MAX):
+               dark=False, flashlight_dir=1, flashlight_radius=LIGHT_R_MAX,
+               loose_coins=None):
         """Moves the monster one frame. Returns a list of sound names to play.
         hidden = the player is inside a gap in the recording.  noise = the sounds the player has been making."""
         sounds = []
+        self.attack_flash = max(0, self.attack_flash - 1)
         self.boss_hit_cooldown = max(0, self.boss_hit_cooldown - 1)
         self.relic_exposed = max(0, self.relic_exposed - 1)
         self.exposed_timer = max(0, self.exposed_timer - 1)
@@ -1100,6 +1320,153 @@ class Monster:
         if self.kind == "patroller":
             self._patrol()
 
+        elif self.kind == "collector":
+            if self.stunned_timer > 0:
+                self.stunned_timer -= 1
+            elif loose_coins:
+                target = min(loose_coins, key=lambda coin: abs(coin.centerx - self.rect.centerx))
+                dx = target.centerx - self.rect.centerx
+                if abs(dx) > 5:
+                    self.x += max(-self.speed, min(self.speed, dx))
+                    self.x = max(self.range_lo, min(self.range_hi, self.x))
+                elif not self.carrying_coin:
+                    loose_coins.remove(target)
+                    self.carrying_coin = True
+                    self.state = "carrying"
+            else:
+                self.state = "idle"
+
+        elif self.kind == "seamstress":
+            self.timer -= 1
+            if self.state == "idle" and self.timer <= 0:
+                self.attack_x = player.centerx
+                self.state, self.timer = "warning", self.warning_time
+                sounds.append("telegraph")
+            elif self.state == "warning" and self.timer <= 0:
+                self.state, self.timer = "sweep", 26
+                sounds.append("manifest")
+            elif self.state == "sweep" and self.timer <= 0:
+                self.state, self.timer = "recovery", 108
+            elif self.state == "recovery" and self.timer <= 0:
+                self.state, self.timer = "idle", 156
+
+        elif self.kind == "pressureman":
+            self.timer -= 1
+            if self.state == "idle" and self.timer <= 0:
+                self.attack_x = player.centerx
+                self.state, self.timer = "warning", self.warning_time
+                sounds.append("telegraph")
+            elif self.state == "warning" and self.timer <= 0:
+                self.state, self.timer = "vent", 38
+                sounds.append("manifest")
+            elif self.state == "vent" and self.timer <= 0:
+                self.state, self.timer = "recovery", 120
+            elif self.state == "recovery" and self.timer <= 0:
+                self.state, self.timer = "idle", 178
+
+        elif self.kind == "index":
+            self.timer -= 1
+            if self.state == "idle" and self.timer <= 0:
+                self.recorded_x = player.centerx
+                self.attack_x = self.recorded_x
+                self.state, self.timer = "warning", self.warning_time
+                sounds.append("telegraph")
+            elif self.state == "warning" and self.timer <= 0:
+                self.state, self.timer = "stamp", 20
+                sounds.append("manifest")
+            elif self.state == "stamp" and self.timer <= 0:
+                self.state, self.timer = "recovery", 112
+            elif self.state == "recovery" and self.timer <= 0:
+                self.state, self.timer = "idle", 170
+
+        elif self.kind in ("porter", "laundress", "stoker") and not self.defeated:
+            # Floor 2 bosses each own a different piece of the mansion: doors, linen rails,
+            # or boiler grates. Their hazards are fixed after the tell, so a clean dodge works.
+            self.timer -= 1
+            if self.state == "idle" and self.timer <= 0:
+                lanes = (150, 400, 650)
+                if self.kind == "porter":
+                    choices = [x for x in lanes if x != self.attack_lane]
+                    self.attack_lane = random.choice(choices)
+                    self.state, self.timer = "door_warning", 66
+                elif self.kind == "laundress":
+                    self.attack_lane = min(lanes, key=lambda x: abs(x - player.centerx))
+                    self.attack_lane2 = random.choice([x for x in lanes if x != self.attack_lane])
+                    self.state, self.timer = "linen_warning", 72
+                else:
+                    self.attack_lane = random.choice(lanes)
+                    self.state, self.timer = "pressure_warning", 72
+                sounds.append("telegraph")
+            elif self.state in ("door_warning", "linen_warning", "pressure_warning") and self.timer <= 0:
+                active = {"door_warning": "slam", "linen_warning": "sweep",
+                          "pressure_warning": "vent"}[self.state]
+                self.state, self.timer = active, 26 if active != "vent" else 34
+                sounds.append("manifest")
+            elif self.state in ("slam", "sweep", "vent") and self.timer <= 0:
+                self.state, self.timer = "open", 62
+                self.exposed_timer = 62
+                sounds.append("boss_hit")
+            elif self.state == "open" and self.timer <= 0:
+                self.state, self.timer = "idle", 96
+
+        elif self.kind == "index_boss" and not self.defeated:
+            # The Index records two different locations before issuing two delayed stamps.
+            self.timer -= 1
+            if self.state == "idle" and self.timer <= 0:
+                self.attack_lane = max(62, min(WIDTH - 62, player.centerx))
+                self.state, self.timer = "record_warning", 58
+                sounds.append("telegraph")
+            elif self.state == "record_warning" and self.timer <= 0:
+                self.state, self.timer = "stamp", 18
+                sounds.append("manifest")
+            elif self.state == "stamp" and self.timer <= 0:
+                self.pattern_step += 1
+                if self.pattern_step == 1:
+                    self.attack_lane2 = max(62, min(WIDTH - 62, player.centerx))
+                    self.state, self.timer = "second_warning", 52
+                    sounds.append("telegraph")
+                else:
+                    self.pattern_step = 0
+                    self.state, self.timer = "open", 64
+                    self.exposed_timer = 64
+                    sounds.append("boss_hit")
+            elif self.state == "second_warning" and self.timer <= 0:
+                self.attack_lane = self.attack_lane2
+                self.state, self.timer = "stamp", 18
+                sounds.append("manifest")
+            elif self.state == "open" and self.timer <= 0:
+                self.state, self.timer = "idle", 106
+
+        elif self.kind == "original" and not self.defeated:
+            # The Original records where the player was, then replays those positions as
+            # delayed floor marks. It never homes in or chases during the encounter.
+            self.timer -= 1
+            if self.state == "idle" and self.timer <= 0:
+                self.echo_positions = [max(62, min(WIDTH - 62, player.centerx))]
+                self.state, self.timer = "record", 44
+                sounds.append("telegraph")
+            elif self.state == "record" and self.timer <= 0:
+                self.echo_positions.append(max(62, min(WIDTH - 62, player.centerx)))
+                self.pattern_step = 0
+                self.attack_lane = self.echo_positions[0]
+                self.state, self.timer = "echo_warning", 50
+                sounds.append("telegraph")
+            elif self.state == "echo_warning" and self.timer <= 0:
+                self.state, self.timer = "replay", 22
+                sounds.append("manifest")
+            elif self.state == "replay" and self.timer <= 0:
+                self.pattern_step += 1
+                if self.pattern_step < len(self.echo_positions):
+                    self.attack_lane = self.echo_positions[self.pattern_step]
+                    self.state, self.timer = "echo_warning", 42
+                    sounds.append("telegraph")
+                else:
+                    self.state, self.timer = "open", 70
+                    self.exposed_timer = 70
+                    sounds.append("boss_hit")
+            elif self.state == "open" and self.timer <= 0:
+                self.state, self.timer = "idle", 92
+
         elif self.kind == "lurker":
             # A furniture mimic warns for more than a second before lunging.
             distance = abs(player.centerx - self.rect.centerx)
@@ -1121,13 +1488,18 @@ class Monster:
 
         elif self.kind == "crawler":
             # Staying still below it gives the Crawler time to aim a drop. Moving during
-            # its warning breaks its lock; watching it also freezes it overhead.
+            # its warning breaks its lock; watching it freezes it close overhead.
             position = (player.centerx, player.centery)
-            moving = self.last_player_position is not None and position != self.last_player_position
+            moving = (self.last_player_position is not None and
+                      (abs(position[0] - self.last_player_position[0]) > 3 or
+                       abs(position[1] - self.last_player_position[1]) > 4))
             self.last_player_position = position
             self.still_timer = 0 if moving else self.still_timer + 1
             facing_crawler = (self.rect.centerx - player.centerx) * facing > 0
-            self.look_frozen = facing_crawler and abs(self.rect.centerx - player.centerx) < 420
+            # It used to freeze as soon as it entered a 420px gaze radius. Since
+            # it only attacks inside 270px, looking at it stopped it permanently
+            # out of range. Let it close to drop distance before the gaze pins it.
+            self.look_frozen = facing_crawler and abs(self.rect.centerx - player.centerx) < 220
             if self.state == "idle":
                 if self.look_frozen:
                     self.look_timer = 0
@@ -1236,6 +1608,7 @@ class Monster:
                     projectiles.append({"x": self.rect.centerx, "y": self.rect.centery - 5,
                                         "vx": direction * self.projectile_speed, "size": 10})
                 self.cooldown = self.fire_interval
+                self.attack_flash = 7
                 sounds.append("shoot")
 
         elif self.kind == "doorstalker":
@@ -1340,7 +1713,7 @@ class Monster:
                 self.verdict_count += 1
                 self.state, self.timer = "idle", max(145, self.verdict_interval)
 
-        elif self.kind in ("guardian", "secret_boss") and not self.defeated:
+        elif self.kind in ("guardian", "secret_boss", "guide_boss") and not self.defeated:
             if self.state == "stalking":
                 self.speed = max(0.75, self.speed)
                 # Thrown objects create positioned lures that draw the Guardian from its post.
@@ -1368,7 +1741,8 @@ class Monster:
             elif self.state == "slam":
                 self.timer -= 1
                 if self.timer <= 0:
-                    wave_speed = ((12.0 if self.special_mode else 9.5) if self.kind == "secret_boss"
+                    wave_speed = ((13.2 if self.special_mode else 10.5) if self.kind == "guide_boss"
+                                  else (12.0 if self.special_mode else 9.5) if self.kind == "secret_boss"
                                   else (10.5 if self.special_mode else 8.5))
                     for direction in (-1, 1):
                         projectiles.append({"x": self.rect.centerx - 16, "y": HEIGHT - 60,
@@ -1503,6 +1877,17 @@ def draw_heart(surface, x, y, size, color):
     pygame.draw.polygon(surface, color, [(x, y + r + 1), (x + 4 * r, y + r + 1), (x + 2 * r, y + 4 * r)])
 
 
+def draw_gold(surface, rect, frame):
+    """A small brass house token, distinct from the key and story relics."""
+    cx, cy = rect.centerx, rect.centery + int(math.sin(frame * 0.09 + rect.x) * 2)
+    pulse = 0.5 + 0.5 * math.sin(frame * 0.08 + rect.y)
+    visuals.add_glow(surface, cx, cy, int(17 + pulse * 4), (45, 29, 8))
+    pygame.draw.circle(surface, (118, 76, 24), (cx, cy), 8)
+    pygame.draw.circle(surface, (224, 180, 78), (cx, cy), 6)
+    pygame.draw.circle(surface, (255, 224, 139), (cx, cy), 4, 1)
+    pygame.draw.line(surface, (255, 232, 164), (cx - 2, cy), (cx + 2, cy), 1)
+
+
 def draw_hud(screen, lives, has_key, tape_count, name, message, message_timer, has_charge=False,
              stamina=STAMINA_MAX, tired=False, battery=None, artifact_count=0):
     for i in range(max_lives()):
@@ -1514,19 +1899,22 @@ def draw_hud(screen, lives, has_key, tape_count, name, message, message_timer, h
         screen.blit(title, title.get_rect(topright=(WIDTH - 14, 40)))
     draw_text(screen, "FILES: %d" % tape_count, FONTS["mono_small"], (200, 195, 205), 14, 60)
     draw_text(screen, "RELICS: %d/3" % artifact_count, FONTS["mono_small"], (180, 170, 135), 14, 80)
+    draw_text(screen, "GOLD: %d" % RUN.get("gold", 0), FONTS["mono_small"], (224, 185, 94), 14, 100)
     if has_key:
-        draw_text(screen, "KEY", FONTS["mono_small"], (235, 200, 70), 14, 100)
+        draw_text(screen, "KEY", FONTS["mono_small"], (235, 200, 70), 14, 120)
     if has_charge:
-        draw_text(screen, "CHARGED: touch the presence", FONTS["mono_small"], (140, 200, 255), 14, 120)
+        draw_text(screen, "CHARGED: touch the presence", FONTS["mono_small"], (140, 200, 255), 14, 140)
+    if "iron_vow" in RUN.get("shop_items", []):
+        draw_text(screen, "WARD: READY", FONTS["mono_small"], (180, 205, 190), 14, 158)
     if stamina < STAMINA_MAX:                         # the stamina bar only appears once you have used some
-        pygame.draw.rect(screen, (40, 36, 44), (14, 144, 80, 6))
+        pygame.draw.rect(screen, (40, 36, 44), (14, 164, 80, 6))
         bar_color = (200, 60, 60) if tired else (120, 200, 140)    # red = worn out, cannot run yet
-        pygame.draw.rect(screen, bar_color, (14, 144, int(80 * stamina / STAMINA_MAX), 6))
+        pygame.draw.rect(screen, bar_color, (14, 164, int(80 * stamina / STAMINA_MAX), 6))
     if battery is not None:                           # the flashlight battery (dark rooms only)
-        draw_text(screen, "FLASHLIGHT", FONTS["mono_small"], (182, 174, 145), 102, 151)
-        pygame.draw.rect(screen, (40, 36, 44), (14, 156, 80, 6))
+        draw_text(screen, "FLASHLIGHT", FONTS["mono_small"], (182, 174, 145), 102, 171)
+        pygame.draw.rect(screen, (40, 36, 44), (14, 176, 80, 6))
         low = battery < 20
-        pygame.draw.rect(screen, (230, 170, 60) if low else (230, 220, 140), (14, 156, int(80 * battery / BATTERY_MAX), 6))
+        pygame.draw.rect(screen, (230, 170, 60) if low else (230, 220, 140), (14, 176, int(80 * battery / BATTERY_MAX), 6))
     if message and message_timer > 0:
         color = mix((20, 20, 20), WHITE, min(1.0, message_timer / 30))
         draw_text(screen, message, FONTS["body"], color, WIDTH // 2, 90, center=True)
@@ -1534,7 +1922,10 @@ def draw_hud(screen, lives, has_key, tape_count, name, message, message_timer, h
 
 def draw_boss_status(screen, monsters):
     boss_names = {"doorstalker": "THE GLITCH", "beamer": "THE SIGNAL", "summoner": "THE COUNSEL",
-                  "guardian": "THE GATE", "warden": "THE RECORD", "secret_boss": "THE WITNESS"}
+                  "guardian": "THE GATE", "warden": "THE RECORD", "secret_boss": "THE WITNESS",
+                  "guide_boss": "THE GUIDE // CORRUPTED",
+                  "porter": "THE PORTER", "laundress": "THE LAUNDRESS", "stoker": "THE STOKER",
+                  "index_boss": "THE INDEX", "original": "THE ORIGINAL"}
     boss = next((m for m in monsters if m.kind in boss_names and not m.defeated), None)
     if boss is None:
         return
@@ -1545,7 +1936,7 @@ def draw_boss_status(screen, monsters):
     pygame.draw.rect(screen, (146, 119, 103), panel, 2, border_radius=5)
     pygame.draw.line(screen, (63, 51, 52), (panel.x + 12, panel.y + 27),
                      (panel.right - 12, panel.y + 27), 1)
-    draw_text(screen, boss_names[boss.kind], FONTS["mono_small"], (242, 232, 218),
+    draw_text(screen, boss.display_name or boss_names[boss.kind], FONTS["mono_small"], (242, 232, 218),
               WIDTH // 2, panel.y + 8, center=True, shadow=(0, 0, 0))
 
     # Bigger, separated segments and a numeric count make remaining health readable at a glance.
@@ -1582,44 +1973,56 @@ def draw_darkness(surface, cx, cy, r, dense=False):
     Far away it is two stripes in three, at the soft edge one in three, and inside the light nothing.
     dense=True is used while hidden between frames: almost everything is black."""
     cx, cy = int(cx), int(cy)
+    surface_w, surface_h = surface.get_size()
+    r = max(0, int(r))
     r_out = r * 1.5
-    for y in range(0, HEIGHT, 2):
+    for y in range(0, surface_h, 2):
         band = (y // 2) % 3
         dy = abs(y + 1 - cy)
         out_h = int(math.sqrt(r_out * r_out - dy * dy)) if dy < r_out else 0
         in_h = int(math.sqrt(r * r - dy * dy)) if dy < r else 0
         if dense or band != 2:
             if out_h == 0:
-                pygame.draw.rect(surface, BLACK, (0, y, WIDTH, 2))
+                pygame.draw.rect(surface, BLACK, (0, y, surface_w, min(2, surface_h - y)))
             else:
-                pygame.draw.rect(surface, BLACK, (0, y, max(0, cx - out_h), 2))
-                pygame.draw.rect(surface, BLACK, (cx + out_h, y, max(0, WIDTH - (cx + out_h)), 2))
+                pygame.draw.rect(surface, BLACK, (0, y, max(0, min(surface_w, cx - out_h)), 2))
+                right = max(0, min(surface_w, cx + out_h))
+                pygame.draw.rect(surface, BLACK, (right, y, max(0, surface_w - right), 2))
         if out_h > 0 and ((band != 2) if dense else (band == 0)):
-            pygame.draw.rect(surface, BLACK, (cx - out_h, y, out_h - in_h, 2))
-            pygame.draw.rect(surface, BLACK, (cx + in_h, y, out_h - in_h, 2))
+            left_x = max(0, cx - out_h)
+            left_end = max(left_x, min(surface_w, cx - in_h))
+            right_x = max(0, min(surface_w, cx + in_h))
+            right_end = max(right_x, min(surface_w, cx + out_h))
+            pygame.draw.rect(surface, BLACK, (left_x, y, left_end - left_x, 2))
+            pygame.draw.rect(surface, BLACK, (right_x, y, right_end - right_x, 2))
 
 
 def draw_flashlight_darkness(surface, cx, cy, reach, direction):
     """Reveal a narrow forward-facing flashlight cone through the dark-room vignette."""
     cx, cy = int(cx), int(cy)
-    for y in range(0, HEIGHT, 2):
+    surface_w, surface_h = surface.get_size()
+    reach = max(0, int(reach))
+    direction = 1 if direction >= 0 else -1
+    for y in range(0, surface_h, 2):
         dy = abs(y + 1 - cy)
         far = reach
         if dy > 20 + reach * 0.28:
             far = 0
         near = max(0, int((dy - 20) / 0.28)) if dy > 20 else 0
         if far <= near:
-            pygame.draw.rect(surface, BLACK, (0, y, WIDTH, 2))
+            pygame.draw.rect(surface, BLACK, (0, y, surface_w, min(2, surface_h - y)))
             continue
         x1, x2 = cx + direction * near, cx + direction * far
         lo, hi = sorted((x1, x2))
+        lo, hi = max(0, min(surface_w, lo)), max(0, min(surface_w, hi))
         band = (y // 2) % 3
         if band != 2:
-            pygame.draw.rect(surface, BLACK, (0, y, max(0, lo), 2))
-            pygame.draw.rect(surface, BLACK, (min(WIDTH, hi), y, max(0, WIDTH - hi), 2))
+            pygame.draw.rect(surface, BLACK, (0, y, lo, 2))
+            pygame.draw.rect(surface, BLACK, (hi, y, max(0, surface_w - hi), 2))
         if band == 0:
             edge = max(5, int((far - near) * 0.08))
-            pygame.draw.rect(surface, BLACK, (max(lo, hi - edge), y, min(edge, hi - lo), 2))
+            edge_left = max(lo, hi - edge)
+            pygame.draw.rect(surface, BLACK, (edge_left, y, max(0, min(edge, hi - lo)), 2))
 
 
 def draw_vignette(screen, amount):
@@ -1859,7 +2262,7 @@ def draw_loading_frame(screen, label, progress):
     bar = pygame.Rect(200, 250, 400, 18)
     pygame.draw.rect(screen, (60, 50, 60), bar, 2)
     pygame.draw.rect(screen, RED, (bar.x + 3, bar.y + 3, int((bar.w - 6) * progress), bar.h - 6))
-    pygame.display.flip()
+    display_frame(screen)
 
 
 def show_loading(screen, clock, tasks):
@@ -1879,6 +2282,7 @@ def show_controls(screen, clock):
         "JUMP     Space, Up, or W  (hold = higher)",
         "HIDE     Down / S / E in a footage gap (again = leave)",
         "PAUSE    Esc       FULLSCREEN    F11",
+        "JOURNAL  J (or open it from the pause menu)",
         "SKIP     Tab with the <dev> title equipped",
         "READ     Walk into a cassette or a note",
         "DARK     Flashlight points where you last moved",
@@ -1895,7 +2299,7 @@ def show_controls(screen, clock):
         screen.fill((14, 10, 16))
         draw_text(screen, "CONTROLS", FONTS["title"], WHITE, WIDTH // 2, 70, center=True)
         for i, line in enumerate(lines):
-            draw_text(screen, line, FONTS["mono"], (200, 195, 205), 70, 112 + i * 26)
+            draw_text(screen, line, FONTS["mono_small"], (200, 195, 205), 70, 112 + i * 21)
         draw_text(screen, "Press ENTER", FONTS["mono_small"], (95, 90, 100), WIDTH // 2, HEIGHT - 26, center=True)
 
     wait_for_key(screen, clock, draw)
@@ -2094,27 +2498,123 @@ def show_tape(screen, clock, text, chap_no, backdrop=None):
 
 
 def show_journal(screen, clock, collected, chap_no, backdrop=None):
-    """The file log: every tape and note found so far, readable again."""
-    if not collected:
-        run_menu(screen, clock, "TAPE LOG", ["Back"], "Nothing recovered yet. Look for cassettes and notes in each room.",
-                 chap_no + 1, 0, backdrop)
-        return
-    labels = [tape_label(t) for t in collected]
+    """The field journal: recovered files, entity records, and the Guide's reconstruction."""
     selected = 0
     while True:
-        choice = run_menu(screen, clock, "TAPE LOG", labels + ["Back"], "%d file(s) recovered." % len(collected),
+        options = ["Recovered Records", "Entity Index", "The Guide", "Close Journal"]
+        subtitle = "%d recovered file(s) // %d entity records" % (len(collected), len(JOURNAL_ENTITIES) - 1)
+        choice = run_menu(screen, clock, "FIELD JOURNAL", options, subtitle,
                           chap_no + 1, selected, backdrop)
+        if choice is None or choice == 3:
+            return
+        selected = choice
+        if choice == 0:
+            show_record_index(screen, clock, collected, chap_no, backdrop)
+        elif choice == 1:
+            show_entity_index(screen, clock, chap_no, backdrop)
+        elif choice == 2:
+            show_entity_page(screen, clock, 0, chap_no, backdrop)
+
+
+def show_record_index(screen, clock, collected, chap_no, backdrop=None):
+    """List and reread the notes and tapes recovered during this run."""
+    if not collected:
+        run_menu(screen, clock, "RECOVERED RECORDS", ["Back"],
+                 "No files recovered yet. Look for cassettes and notes in the rooms.",
+                 chap_no + 1, 0, backdrop)
+        return
+    labels = [tape_label(text) for text in collected]
+    selected = 0
+    while True:
+        choice = run_menu(screen, clock, "RECOVERED RECORDS", labels + ["Back"],
+                          "%d file(s) recovered." % len(collected), chap_no + 1, selected, backdrop)
         if choice is None or choice == len(labels):
             return
         selected = choice
         show_tape(screen, clock, collected[choice], chap_no, backdrop)
 
 
+def draw_entity_page(screen, entry, page, frame, chap_no):
+    """Render one illustrated dossier page in the field journal."""
+    kind, title, appearance, behavior, advice = entry
+    screen.fill((9, 8, 11))
+    for y in range(0, HEIGHT, 4):
+        pygame.draw.line(screen, (13, 12, 16), (0, y), (WIDTH, y))
+    sheet = pygame.Rect(30, 24, WIDTH - 60, HEIGHT - 48)
+    pygame.draw.rect(screen, (13, 12, 15), sheet)
+    pygame.draw.rect(screen, (114, 91, 77), sheet, 2)
+    draw_text(screen, "FIELD JOURNAL // ENTITY FILE %02d / %02d" % (page + 1, len(JOURNAL_ENTITIES)),
+              FONTS["mono_small"], (164, 151, 135), WIDTH // 2, 37, center=True)
+    art_box = pygame.Rect(48, 72, 252, 344)
+    pygame.draw.rect(screen, (7, 7, 9), art_box)
+    pygame.draw.rect(screen, (74, 63, 59), art_box, 1)
+    draw_text(screen, "RECONSTRUCTED MODEL", FONTS["mono_small"], (130, 119, 111),
+              art_box.centerx, art_box.y + 8, center=True)
+    visuals.draw_journal_model(screen, kind, pygame.Rect(art_box.x + 10, art_box.y + 35,
+                                                         art_box.w - 20, art_box.h - 47), frame)
+    if kind == "guide":
+        draw_text(screen, "IMAGE SOURCE: INCOMPLETE", FONTS["mono_small"], (156, 71, 69),
+                  art_box.centerx, art_box.bottom - 21, center=True)
+    text_box = pygame.Rect(318, 72, 434, 344)
+    pygame.draw.rect(screen, (17, 15, 17), text_box)
+    pygame.draw.rect(screen, (74, 63, 59), text_box, 1)
+    draw_text(screen, title, FONTS["mono"], (224, 209, 184), text_box.x + 18, text_box.y + 16)
+    sections = [("APPEARANCE", appearance), ("BEHAVIOUR", behavior), ("FIELD NOTE", advice)]
+    y = text_box.y + 58
+    for heading, body in sections:
+        draw_text(screen, heading, FONTS["mono_small"], (166, 77, 73), text_box.x + 18, y)
+        y += 22
+        for line in wrap_text(body, FONTS["mono_small"], text_box.w - 36):
+            draw_text(screen, line, FONTS["mono_small"], (193, 186, 177), text_box.x + 18, y)
+            y += 19
+        y += 8
+    draw_text(screen, "LEFT / RIGHT: CHANGE FILE     ENTER / ESC: BACK",
+              FONTS["mono_small"], (117, 108, 108), WIDTH // 2, HEIGHT - 35, center=True)
+    present(screen, chap_no + 1)
+
+
+def show_entity_page(screen, clock, page, chap_no, backdrop=None):
+    """Browse dossier models and notes with left/right, similar to flipping journal files."""
+    page = max(0, min(page, len(JOURNAL_ENTITIES) - 1))
+    frame = 0
+    while True:
+        frame += 1
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                quit_game()
+            if event.type != pygame.KEYDOWN:
+                continue
+            if event.key in (pygame.K_LEFT, pygame.K_a, pygame.K_UP):
+                page = (page - 1) % len(JOURNAL_ENTITIES)
+                sound.play("scroll")
+            elif event.key in (pygame.K_RIGHT, pygame.K_d, pygame.K_DOWN):
+                page = (page + 1) % len(JOURNAL_ENTITIES)
+                sound.play("scroll")
+            elif event.key in CONFIRM_KEYS + (pygame.K_ESCAPE, pygame.K_BACKSPACE):
+                return
+        draw_entity_page(screen, JOURNAL_ENTITIES[page], page, frame, chap_no)
+        clock.tick(FPS)
+
+
+def show_entity_index(screen, clock, chap_no, backdrop=None):
+    """Select an entity file; each entry includes a model and a survival rule."""
+    labels = [entry[1] for entry in JOURNAL_ENTITIES]
+    selected = 0
+    while True:
+        choice = run_menu(screen, clock, "ENTITY INDEX", labels + ["Back"],
+                          "Select a file to inspect its model and field notes.",
+                          chap_no + 1, selected, backdrop)
+        if choice is None or choice == len(labels):
+            return
+        selected = choice
+        show_entity_page(screen, clock, choice, chap_no, backdrop)
+
+
 def show_pause_menu(screen, clock, chap_no, collected, backdrop):
     """Returns 'resume' or 'menu'."""
     selected = 0
     while True:
-        choice = run_menu(screen, clock, "PAUSED", ["Resume", "Tape Log", "Settings", "Quit to Main Menu"],
+        choice = run_menu(screen, clock, "PAUSED", ["Resume", "Field Journal", "Settings", "Quit to Main Menu"],
                           "", chap_no + 1, selected, backdrop)
         if choice is None or choice == 0:
             return "resume"
@@ -2152,7 +2652,7 @@ def show_chapter_intro(screen, clock, chap_no):
         draw_text(screen, "ENTER to begin", FONTS["mono_small"], (95, 90, 100), WIDTH // 2, HEIGHT - 26, center=True)
 
     draw(0)
-    analog.static_burst(screen, clock, 30, True)
+    analog.static_burst(screen, clock, 30, True, present_frame=display_frame)
     wait_for_key(screen, clock, draw, chap_no + 1)
 
 
@@ -2171,8 +2671,170 @@ def show_chapter_complete(screen, clock, chap_no):
         draw_text(screen, "ENTER to continue", FONTS["mono_small"], (95, 90, 100), WIDTH // 2, HEIGHT - 26, center=True)
 
     draw(0)
-    analog.static_burst(screen, clock, 25, True)
+    analog.static_burst(screen, clock, 25, True, present_frame=display_frame)
     wait_for_key(screen, clock, draw, chap_no + 1, 45)
+
+
+def show_elevator_descent(screen, clock):
+    """A short, wordless transition: the hooded player enters the lift and descends."""
+    sound.stop_music()
+    sound.play("manifest")
+    sprite = visuals.PlayerSprite()
+    player = pygame.Rect(70, 406, PLAYER_W, PLAYER_H)
+    frame = 0
+    while frame < 250:
+        frame += 1
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                quit_game()
+
+        screen.fill((8, 7, 10))
+        # The service corridor recedes as the lift takes the character below.
+        pygame.draw.rect(screen, (24, 20, 21), (0, 0, WIDTH, HEIGHT))
+        pygame.draw.rect(screen, (13, 12, 15), (20, 80, WIDTH - 40, 380))
+        for y in range(110, 460, 48):
+            shift = int((frame * 2.7) % 48)
+            pygame.draw.line(screen, (47, 37, 34), (22, y + shift), (WIDTH - 22, y + shift), 2)
+        pygame.draw.rect(screen, (42, 34, 31), (252, 58, 296, 402))
+        pygame.draw.rect(screen, (108, 79, 54), (252, 58, 296, 402), 4)
+        pygame.draw.rect(screen, (11, 10, 13), (275, 80, 250, 360))
+        # Walk into the cabin, then close both metal doors.
+        walk_progress = min(1.0, frame / 70)
+        player.x = int(70 + 350 * walk_progress)
+        sprite.update(player, 0, True, 1 if frame < 70 else 0, 1, 0, frame, _NO_PARTICLES)
+        draw_player(screen, player, 1, 0, frame, sprite)
+        if frame >= 70:
+            close = min(1.0, (frame - 70) / 55)
+            door_width = int(125 * close)
+            pygame.draw.rect(screen, (48, 42, 39), (275, 80, door_width, 360))
+            pygame.draw.rect(screen, (48, 42, 39), (525 - door_width, 80, door_width, 360))
+            for x in (275 + door_width, 525 - door_width):
+                pygame.draw.line(screen, (103, 82, 62), (x, 80), (x, 440), 2)
+        if frame >= 130:
+            # The floor counter changes while cabin lights pass upward.
+            pygame.draw.rect(screen, (10, 9, 12), (356, 24, 88, 36), border_radius=4)
+            pygame.draw.rect(screen, (114, 83, 53), (356, 24, 88, 36), 2, border_radius=4)
+            floor = "B1" if frame < 180 else "B2"
+            draw_text(screen, floor, FONTS["mono"], (221, 178, 104), WIDTH // 2, 31, center=True)
+            for light_y in range(115, 430, 90):
+                y = 85 + ((light_y + frame * 4) % 340)
+                pygame.draw.line(screen, (113, 87, 61), (285, y), (515, y), 2)
+        if frame > 225:
+            fade = min(255, (frame - 225) * 10)
+            veil = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+            veil.fill((0, 0, 0, fade))
+            screen.blit(veil, (0, 0))
+        display_frame(screen)
+        clock.tick(FPS)
+
+
+def draw_housekeeper(surface, x, floor_y, frame):
+    """A quiet, non-hostile silhouette from the mansion's old service wing."""
+    sway = int(math.sin(frame * 0.035) * 2)
+    x += sway
+    # Lamp glow and a grounded shadow keep the figure readable in the dark menu.
+    visuals.add_glow(surface, x + 48, floor_y - 100, 70, (52, 37, 19))
+    pygame.draw.ellipse(surface, (4, 3, 5), (x + 8, floor_y - 8, 82, 12))
+    coat = (31, 29, 34)
+    pygame.draw.polygon(surface, coat, [(x + 27, floor_y - 120), (x + 69, floor_y - 120),
+                                       (x + 82, floor_y - 8), (x + 14, floor_y - 8)])
+    pygame.draw.polygon(surface, (48, 42, 42), [(x + 31, floor_y - 119), (x + 64, floor_y - 119),
+                                                (x + 49, floor_y - 37)])
+    pygame.draw.ellipse(surface, (24, 23, 28), (x + 28, floor_y - 164, 42, 52))
+    pygame.draw.ellipse(surface, (13, 12, 16), (x + 33, floor_y - 158, 32, 43))
+    # One hand offers an old brass lamp; the covered face stays unreadable.
+    pygame.draw.line(surface, (69, 61, 57), (x + 25, floor_y - 105), (x + 7, floor_y - 79), 7)
+    pygame.draw.line(surface, (69, 61, 57), (x + 68, floor_y - 108), (x + 89, floor_y - 92), 7)
+    pygame.draw.rect(surface, (100, 76, 40), (x + 81, floor_y - 112, 17, 25), 2)
+    pygame.draw.line(surface, (178, 143, 77), (x + 83, floor_y - 114), (x + 96, floor_y - 114), 2)
+    pygame.draw.line(surface, (178, 143, 77), (x + 83, floor_y - 85), (x + 96, floor_y - 85), 2)
+    lamp = 178 + int(26 * math.sin(frame * 0.12))
+    pygame.draw.rect(surface, (lamp, int(lamp * .75), 105), (x + 85, floor_y - 108, 9, 17))
+
+
+def show_final_shop(screen, clock, slot, room_index, lives, collected, collected_artifacts,
+                    secret_boss_defeated):
+    """The Keeper offers three one-run preparations in the safe room before the final boss."""
+    offers = [
+        ("binding_bell", "BINDING BELL", 28,
+         "Press Q near the final boss to clear shots and expose its core."),
+        ("iron_vow", "IRON VOW", 22,
+         "A single hit from the final boss is absorbed."),
+        ("heart_stitch", "HEART STITCH", 12,
+         "Restore one heart now. Cannot exceed your health limit."),
+    ]
+    selected = 0
+    frame = 0
+    status = "THE HOUSE HAS KEPT THESE FOR SOMEONE WHO MADE IT THIS FAR."
+    while True:
+        frame += 1
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                quit_game()
+            elif event.type == pygame.KEYDOWN:
+                if event.key in (pygame.K_UP, pygame.K_w):
+                    selected = (selected - 1) % (len(offers) + 1)
+                    sound.play("click")
+                elif event.key in (pygame.K_DOWN, pygame.K_s):
+                    selected = (selected + 1) % (len(offers) + 1)
+                    sound.play("click")
+                elif event.key in CONFIRM_KEYS:
+                    sound.play("click")
+                    if selected == len(offers):
+                        RUN["final_shop_seen"] = True
+                        write_save(slot, room_index, lives, collected, collected_artifacts,
+                                   secret_boss_defeated)
+                        return lives
+                    item_id, label, price, _description = offers[selected]
+                    if item_id in ("binding_bell", "iron_vow") and item_id in RUN["shop_items"]:
+                        status = "YOU ALREADY CARRY THIS."
+                    elif item_id == "heart_stitch" and lives >= max_lives():
+                        status = "YOUR HEARTS ARE ALREADY WHOLE."
+                    elif RUN["gold"] < price:
+                        status = "NOT ENOUGH GOLD. THE KEEPER WAITS."
+                    else:
+                        RUN["gold"] -= price
+                        if item_id == "heart_stitch":
+                            lives = min(max_lives(), lives + 1)
+                            status = "THE STITCH HOLDS. ONE HEART RESTORED."
+                        else:
+                            RUN["shop_items"].append(item_id)
+                            status = "%s TAKEN. IT WILL LAST FOR THIS ATTEMPT." % label
+                        sound.play("pickup")
+                        write_save(slot, room_index, lives, collected, collected_artifacts,
+                                   secret_boss_defeated)
+                elif event.key == pygame.K_ESCAPE:
+                    selected = len(offers)
+
+        visuals.menu_background(screen, frame)
+        shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        shade.fill((0, 0, 0, 145))
+        screen.blit(shade, (0, 0))
+        pygame.draw.rect(screen, (13, 11, 14), (20, 18, WIDTH - 40, HEIGHT - 36), 1)
+        draw_text(screen, "THE KEEPER'S ROOM", FONTS["title"], WHITE, WIDTH // 2, 45, center=True)
+        draw_text(screen, "A lamp is lit in the passage before the last door.", FONTS["mono_small"],
+                  (177, 164, 143), WIDTH // 2, 91, center=True)
+        draw_text(screen, "GOLD: %d" % RUN["gold"], FONTS["mono"], (231, 190, 92), 30, 130)
+        for i, (item_id, label, price, description) in enumerate(offers):
+            owned = item_id in RUN["shop_items"]
+            full = item_id == "heart_stitch" and lives >= max_lives()
+            suffix = "  [OWNED]" if owned else "  [FULL]" if full else "  [%d GOLD]" % price
+            color = (193, 181, 157) if i != selected else (245, 218, 156)
+            draw_text(screen, ("> " if i == selected else "  ") + label + suffix,
+                      FONTS["mono"], color, 360, 176 + i * 48, center=True)
+            if i == selected:
+                draw_text(screen, description, FONTS["mono_small"], (160, 150, 145),
+                          360, 199 + i * 48, center=True)
+        leave_index = len(offers)
+        draw_text(screen, ("> " if selected == leave_index else "  ") + "ENTER THE FINAL ROOM",
+                  FONTS["mono"], (210, 205, 194) if selected == leave_index else (133, 127, 125),
+                  360, 344, center=True)
+        draw_text(screen, status, FONTS["mono_small"], (173, 144, 132), WIDTH // 2, 402, center=True)
+        draw_housekeeper(screen, 695, 457, frame)
+        draw_text(screen, "UP / DOWN + ENTER   //   ESC TO PROCEED", FONTS["mono_small"],
+                  (100, 94, 96), WIDTH // 2, HEIGHT - 24, center=True)
+        present(screen, len(CHAPTER_ORDER))
+        clock.tick(FPS)
 
 
 def show_game_over(screen, clock, chap_no):
@@ -2181,9 +2843,9 @@ def show_game_over(screen, clock, chap_no):
     count = settings["subject_count"]
     sound.stop_music()
     sound.play("shriek")
-    visuals.jumpscare_sequence(screen, clock, frames=14, big=True)
+    visuals.jumpscare_sequence(screen, clock, frames=14, big=True, present_frame=display_frame)
     sound.play("tape_stop")
-    analog.static_burst(screen, clock, 40, False)
+    analog.static_burst(screen, clock, 40, False, present_frame=display_frame)
     line = random.choice(GAME_OVER_LINES)
     if "%d" in line:
         line = line % count
@@ -2200,88 +2862,29 @@ def show_game_over(screen, clock, chap_no):
 def show_ending(screen, clock, collected):
     sound.stop_music()
     sound.play("shriek")
-    visuals.jumpscare_sequence(screen, clock, frames=22, big=True)   # the tape pretends to end, then does not
+    visuals.jumpscare_sequence(screen, clock, frames=22, big=True,
+                               present_frame=display_frame)   # the tape pretends to end, then does not
     sound.play("chapter_complete")
-    lines = ["END OF RECORDING", "", "Files recovered: %d" % len(collected), "",
-             "SUBJECT COPY: INCOMPLETE", "", "The voice on the monitor was never the Guide.", "",
+    lines = ["END OF THE ROUTE", "", "Files recovered: %d" % len(collected), "",
+             "The service lift has stopped.", "", "The house is quiet.", "",
              "A game by Karman"]
 
     def draw(frame):
         screen.fill((4, 3, 6))
         for i, line in enumerate(lines):
             font = FONTS["title"] if i == 0 else FONTS["mono"]
-            color = WHITE if i == 0 else ((150, 30, 30) if line == "SUBJECT COPY: INCOMPLETE" else (190, 185, 195))
+            color = WHITE if i == 0 else (190, 185, 195)
             draw_text(screen, line, font, color, WIDTH // 2, 120 + i * 40, center=True)
 
     draw(0)
-    analog.static_burst(screen, clock, 40, True)
+    analog.static_burst(screen, clock, 40, True, present_frame=display_frame)
     wait_for_key(screen, clock, draw, 1, 60)
-
-
-def show_ending_choice(screen, clock):
-    """The last scene: a plain white room, the beep from the whole game is now clearly a heart monitor,
-    and one quiet choice. There is no timer and no right answer. Returns 'stay' or 'let_go'."""
-    sound.stop_music()
-    selected = 0
-    frame = 0
-    while True:
-        frame += 1
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                quit_game()
-            elif event.type == pygame.KEYDOWN and frame > 90:
-                if event.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_a, pygame.K_d):
-                    selected = 1 - selected
-                    sound.play("click")
-                elif event.key in CONFIRM_KEYS:
-                    return "stay" if selected == 0 else "let_go"
-        if frame % 90 == 45:
-            sound.play("beep")
-        screen.fill((236, 238, 240))
-        draw_monitor_line(screen, ((frame - 45) % 90) * 9, 300, (120, 150, 130))
-        if frame > 30:
-            draw_text(screen, "They are still in there.", FONTS["big"], (70, 70, 78), WIDTH // 2, 170, center=True, shadow=None)
-        if frame > 90:
-            for i, label in enumerate(("STAY WITH THEM", "LET GO")):
-                x = 280 + i * 240
-                if i == selected:
-                    draw_text(screen, "> %s <" % label, FONTS["big"], (150, 40, 40), x, 400, center=True, shadow=None)
-                else:
-                    draw_text(screen, label, FONTS["big"], (130, 130, 138), x, 400, center=True, shadow=None)
-            draw_text(screen, "LEFT / RIGHT + ENTER", FONTS["mono_small"], (170, 170, 176), WIDTH // 2, HEIGHT - 26,
-                      center=True, shadow=None)
-        pygame.display.flip()
-        clock.tick(FPS)
-
-
-def show_let_go(screen, clock):
-    """The beep slows down, then stops. One line appears."""
-    beeps = [0, 100, 250, 450]                     # frame of each beep: further and further apart, then none
-    frame = 0
-    while frame < 800:
-        frame += 1
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                quit_game()
-        if frame in beeps:
-            sound.play("beep")
-        blip = None
-        for b in beeps:
-            if 0 <= frame - b < 80:
-                blip = (frame - b) * 10
-        screen.fill((236, 238, 240))
-        draw_monitor_line(screen, blip, 300, (120, 150, 130))
-        if frame > 560:
-            draw_text(screen, "SUBJECT 0 RECOVERED.", FONTS["big"], (70, 70, 78), WIDTH // 2, 170, center=True, shadow=None)
-        pygame.display.flip()
-        clock.tick(FPS)
 
 
 def show_credits(screen, clock):
     """Credits roll with no music. Enter skips them."""
     lines = ["HALLOWED GROUNDS", "", "A game by Karman", "", "",
-             "Designations 01 through 04", "were never four separate recordings.", "",
-             "The beep was always the beep.", "", "", "SUBJECT 0 RECOVERED", "", "", ""]
+             "The house kept every recording.", "The route ends here.", "", "", ""]
     y = float(HEIGHT)
     frame = 0
     while y > -len(lines) * 40:
@@ -2296,7 +2899,7 @@ def show_credits(screen, clock):
         for i, line in enumerate(lines):
             font = FONTS["title"] if i == 0 else FONTS["mono"]
             draw_text(screen, line, font, (190, 185, 195), WIDTH // 2, int(y + i * 40), center=True)
-        pygame.display.flip()
+        display_frame(screen)
         clock.tick(FPS)
 
 
@@ -2314,6 +2917,7 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
     collected_artifacts = collected_artifacts if collected_artifacts is not None else []
     plan = plan_extras(room, index, collected_artifacts)
     room_no = plan["room_no"]
+    room_width = max(WIDTH, int(room.get("world_width", WIDTH)))
     safe = plan["safe"]
     dark = plan["dark"]
     loop_hall = room_no in EXTRAS.get("loop_hallways", [])
@@ -2329,7 +2933,10 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
     crumble_of = {id(c["rect"]): c for c in crumbles}
     pre = preset()
     pos, length = chapter_position(index)
-    bg = visuals.Background(chapter, chap_no, index, pos, length)
+    segment_count = max(1, (room_width + WIDTH - 1) // WIDTH)
+    backgrounds = [visuals.Background(chapter, chap_no, index + segment * max(1, len(ROOMS)),
+                                     pos, length, room, segment * WIDTH)
+                   for segment in range(segment_count)]
     particles = visuals.Particles()
     sprite = visuals.PlayerSprite()
     escaping = 0                                 # counts up while the door swings open
@@ -2344,8 +2951,7 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
         tape_rect = pygame.Rect(room["scroll_pos"][0], room["scroll_pos"][1], TAPE_W, TAPE_H)
     tape_taken = tape_rect is None or tape_text in collected
     monsters = build_monsters(room, difficulty, index, strip=safe)
-    boss_kind = next((m.kind for m in monsters if m.kind in
-                      ("doorstalker", "beamer", "summoner", "guardian", "warden", "secret_boss")), None)
+    boss_kind = next((m.kind for m in monsters if m.kind in BOSS_KINDS), None)
     projectiles = []            # each is a dict: x, y, vx, size
 
     # --- Extras for this room ---
@@ -2367,12 +2973,10 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
     secret_open = 1.0 if secret_found else 0.0
     secret_note_taken = secret is None or secret["text"] in collected
     marks = list(plan["marks"])
-    if settings["loops"] > 0:                      # after choosing STAY, every room carries one more mark
-        marks.append({"kind": "scratch", "x": 90 + (index * 53) % 620, "y": 190, "count": min(settings["loops"] + 4, 9)})
     hush = None
     if plan["hush"]:
-        hush = {"x": 700.0 if PLAYER_W + room["player_start"][0] < WIDTH // 2 else 100.0, "dir": 0, "fade": 0.0}
-        hush["dir"] = -1 if hush["x"] > WIDTH // 2 else 1
+        hush = {"x": 700.0 if PLAYER_W + room["player_start"][0] < room_width // 2 else float(room_width - 100), "dir": 0, "fade": 0.0}
+        hush["dir"] = -1 if hush["x"] > room_width // 2 else 1
     if safe:
         lives = max_lives()                        # a quiet room: rest
         RUN["battery"] = BATTERY_MAX
@@ -2381,6 +2985,7 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
 
     # --- Player state ---
     player = pygame.Rect(room["player_start"][0], room["player_start"][1], PLAYER_W, PLAYER_H)
+    camera_x = max(0.0, min(float(max(0, room_width - WIDTH)), player.centerx - WIDTH * 0.44))
     vel_y = 0.0
     on_ground = False
     coyote = 0
@@ -2398,6 +3003,7 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
     if key_from_boss:
         key_rect = pygame.Rect(-300, -300, KEY_SIZE, KEY_SIZE)   # parked off-screen until the boss drops it
     charge_rect = pygame.Rect(room["charge_item"][0], room["charge_item"][1], 26, 26) if room.get("charge_item") else None
+    gold_items = [pygame.Rect(cx - 9, cy, 18, 18) for cx, cy in gold_spawn_positions(room, index)]
     charge_taken = charge_rect is None
     charge_respawn_timer = 0
     warning_flicker = 0
@@ -2409,7 +3015,20 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
     if safe:
         message, message_timer = "THE ROOM IS QUIET. REST HERE.", 120
     frame = 0
-    world = pygame.Surface((WIDTH, HEIGHT))
+    world = pygame.Surface((room_width, HEIGHT))
+    room_has_rendered = False
+
+    def tape_cutscene_backdrop():
+        """Freeze the current camera view, not the left edge of the full world."""
+        if not room_has_rendered:
+            return None
+        view = pygame.Surface((WIDTH, HEIGHT))
+        view.blit(world, (-int(camera_x), 0))
+        return view
+
+    # Background art remains authored at viewport size. Wide rooms tile that art until
+    # their chapter receives a dedicated long-form backdrop.
+    background_tiles = [pygame.Surface((WIDTH, HEIGHT)) for _ in range(segment_count)]
     safe_pos = player.topleft                    # where you reappear if you fall into a pit
 
     sound.play_music(chap_no)
@@ -2420,12 +3039,15 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
     is_boss_room = bool(room.get("boss_intro"))
     if first_time_kinds or entering_final_tape or is_boss_room:
         sound.play("shriek")
-        scare_boss = next((m.kind for m in monsters if m.kind in ("doorstalker", "beamer", "summoner", "guardian", "warden", "secret_boss")), None)
-        visuals.jumpscare_sequence(screen, clock, frames=22 if is_boss_room else 18, big=True,
-                                   boss_kind=scare_boss if is_boss_room else None)
+        scare_boss = next((m.kind for m in monsters if m.kind in BOSS_KINDS), None)
+        reveal_kind = scare_boss if is_boss_room else next(iter(first_time_kinds), None)
+        reveal_frames = 240 if scare_boss == "guide_boss" else (22 if is_boss_room else 18)
+        visuals.jumpscare_sequence(screen, clock, frames=reveal_frames, big=True,
+                                   boss_kind=reveal_kind,
+                                   present_frame=display_frame)
     if is_boss_room and room.get("boss_lore"):
         show_boss_lore(screen, clock, [tuple(e) for e in room["boss_lore"]], chap_no)
-    # Glitchy picture is ONLY for boss fights: add "boss": "mini" or "boss" to a room in rooms.json
+    # Keep the boss tape flag for compatibility; boss rooms now retain a clean picture.
     analog.set_boss(room.get("boss", 0))
 
     while True:
@@ -2451,6 +3073,8 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
                 elif event.key in JUMP_KEYS:
                     jump_buffer = JUMP_BUFFER_FRAMES
                     hidden = False               # jumping out of the footage gap
+                elif event.key == pygame.K_j:
+                    show_journal(screen, clock, collected, chap_no, world)
                 elif event.key == pygame.K_ESCAPE:
                     if show_pause_menu(screen, clock, chap_no, collected, world) == "menu":
                         return "menu", lives
@@ -2470,16 +3094,30 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
                     if target_boss is not None:
                         has_charge = True
                         target_boss.relic_exposed = 150
-                        if target_boss.kind in ("guardian", "secret_boss"):
+                        if target_boss.kind in ("guardian", "secret_boss", "guide_boss"):
                             target_boss.state, target_boss.timer = "stunned", 150
                         message, message_timer = "%s // THE DOMAIN OPENS" % used_relic.replace("_", " ").upper(), 120
                         sound.play("manifest")
                         warning_flicker = max(warning_flicker, 65)
                     else:
                         collected_artifacts.append(used_relic)
+                elif event.key == pygame.K_q and boss_kind and "binding_bell" in RUN["shop_items"] and not escaping:
+                    target_boss = next((m for m in monsters if m.kind == boss_kind and not m.defeated), None)
+                    if target_boss is not None and abs(player.centerx - target_boss.rect.centerx) <= 260:
+                        RUN["shop_items"].remove("binding_bell")
+                        has_charge = True
+                        target_boss.relic_exposed = max(target_boss.relic_exposed, 180)
+                        projectiles.clear()
+                        if target_boss.kind in ("guardian", "secret_boss", "guide_boss"):
+                            target_boss.state, target_boss.timer = "stunned", 180
+                        warning_flicker = max(warning_flicker, 55)
+                        message, message_timer = "THE BINDING BELL // CORE EXPOSED", 120
+                        sound.play("manifest")
+                    else:
+                        message, message_timer = "THE BELL CANNOT REACH IT FROM HERE", 70
                 elif event.key == THROW_KEY and throwables_left > 0 and not escaping:
                     throwables_left -= 1
-                    tx = max(18, min(WIDTH - 18, player.centerx + facing * 190))
+                    tx = max(18, min(room_width - 18, player.centerx + facing * 190))
                     ty = max(30, player.centery - 26)
                     throwables.append({"x": float(player.centerx), "y": float(player.centery),
                                        "tx": float(tx), "ty": float(ty), "life": 22})
@@ -2550,7 +3188,7 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
                     player.right = p.left
                 elif dx < 0:
                     player.left = p.right
-        player.x = max(0, min(WIDTH - PLAYER_W, player.x))
+        player.x = max(0, min(room_width - PLAYER_W, player.x))
 
         # Jumping (with coyote time and a jump buffer, so it feels fair)
         coyote = COYOTE_FRAMES if on_ground else max(0, coyote - 1)
@@ -2630,7 +3268,8 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
             for name in m.update(player, projectiles, hidden, noise_events, facing,
                                  dark=dark, flashlight_dir=facing,
                                  flashlight_radius=(LIGHT_R_MIN + (LIGHT_R_MAX - LIGHT_R_MIN) *
-                                 min(1.0, RUN["battery"] / (BATTERY_MAX * 0.5))) if RUN["battery"] > 0 else 0):
+                                 min(1.0, RUN["battery"] / (BATTERY_MAX * 0.5))) if RUN["battery"] > 0 else 0,
+                                 loose_coins=gold_items):
                 if name == "telegraph":
                     if not warning_alarm_played:
                         sound.play("alarm")
@@ -2678,7 +3317,7 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
             pr["x"] += pr["vx"]
             pr["y"] += pr.get("vy", 0.0)
         projectiles[:] = [pr for pr in projectiles
-                          if -30 < pr["x"] < WIDTH + 30 and -30 < pr["y"] < HEIGHT + 30]
+                          if -30 < pr["x"] < room_width + 30 and -30 < pr["y"] < HEIGHT + 30]
         for obj in throwables:
             obj["life"] -= 1
             obj["x"] += (obj["tx"] - obj["x"]) / max(1, obj["life"] + 1)
@@ -2731,8 +3370,8 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
             hush["x"] += hush["dir"] * HUSH_SPEED
             if hush["x"] < 40:
                 hush["x"], hush["dir"] = 40.0, 1
-            elif hush["x"] > WIDTH - 40:
-                hush["x"], hush["dir"] = float(WIDTH - 40), -1
+            elif hush["x"] > room_width - 40:
+                hush["x"], hush["dir"] = float(room_width - 40), -1
             if abs(player.centerx - hush["x"]) < HUSH_RANGE:
                 hush["fade"] = min(float(HUSH_FADE_FRAMES), hush["fade"] + 1)       # the sound slips away over 2 seconds
             else:
@@ -2779,12 +3418,30 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
                     hit_from = m.rect.centerx
                     fatal_hit = True
                     break
+                if m.kind == "collector":
+                    if vel_y > 0 and player.bottom - m.rect.top < 20:
+                        vel_y = JUMP_SPEED * 0.55
+                        m.stunned_timer = 150
+                        m.state = "stunned"
+                        if m.carrying_coin:
+                            gold_items.append(pygame.Rect(m.rect.centerx - 9, m.rect.top - 20, 18, 18))
+                            m.carrying_coin = False
+                            message, message_timer = "THE CART DROPS ITS TOKEN", 90
+                        else:
+                            message, message_timer = "THE CART STOPS ROLLING", 70
+                        sound.play("manifest")
+                        defeated = True
+                        invincible = 30
+                    else:
+                        hit_from = m.rect.centerx
+                    break
                 if hidden and m.kind in DESIGNATIONS:
                     continue                         # you are between frames: it walks right past you
                 last_pos = m.rect.topleft
-                if m.kind in ("doorstalker", "beamer", "summoner", "warden") and has_charge \
+                if m.kind in ("doorstalker", "beamer", "summoner", "warden", "porter", "laundress", "stoker", "index_boss", "original") and has_charge \
                         and m.vulnerable and m.boss_hit_cooldown == 0:
-                    m.boss_hp -= 2 if title_active("NO EXIT") else 1
+                    m.boss_hp -= 2 if (title_active("NO EXIT") or
+                                       (m.kind == "guide_boss" and title_active("THE GUIDE REMEMBERED"))) else 1
                     m.boss_hit_cooldown = 45
                     has_charge = False
                     defeated = True                  # the hit connected; do not damage the player too
@@ -2802,6 +3459,10 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
                         m.exposed_timer = 0
                         m.phase_timer = max(m.phase_timer, 75)
                         charge_respawn_timer = 70
+                    elif m.kind in ("porter", "laundress", "stoker", "index_boss", "original") and m.boss_hp > 0:
+                        m.state, m.timer = "idle", 105
+                        m.pattern_step = 0
+                        charge_respawn_timer = 72
                     if m.boss_hp <= 0:
                         m.defeated = True
                         boss_finished = True
@@ -2813,17 +3474,19 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
                         sound.play("boss_hit")
                         vel_y = JUMP_SPEED * 0.55
                         invincible = 45
-                elif m.kind in ("guardian", "secret_boss") and vel_y > 0 and player.bottom - m.rect.top < 18:
+                elif m.kind in ("guardian", "secret_boss", "guide_boss") and vel_y > 0 and player.bottom - m.rect.top < 18:
                     vel_y = JUMP_SPEED * 0.55
                     defeated = True
                     if m.vulnerable and m.boss_hit_cooldown == 0:
-                        m.boss_hp -= 2 if title_active("NO EXIT") else 1
+                        m.boss_hp -= 2 if (title_active("NO EXIT") or
+                                           (m.kind == "guide_boss" and title_active("THE GUIDE REMEMBERED"))) else 1
                         m.boss_hit_cooldown = 48
                         if m.boss_hp <= 0:
                             m.defeated = True
                             boss_finished = True
                         else:
-                            if m.boss_hp == (3 if m.kind == "secret_boss" else 2) and not m.special_mode:
+                            special_threshold = 4 if m.kind == "guide_boss" else 3 if m.kind == "secret_boss" else 2
+                            if m.boss_hp == special_threshold and not m.special_mode:
                                 m.special_mode = True
                                 m.timer = 65
                                 warning_flicker = max(warning_flicker, 90)
@@ -2842,7 +3505,7 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
                 else:
                     hit_from = m.rect.centerx
                 if defeated:
-                    if not boss_finished and m.kind in ("guardian", "secret_boss"):
+                    if not boss_finished and m.kind in ("guardian", "secret_boss", "guide_boss"):
                         particles.burst(last_pos[0] + m.w // 2, last_pos[1], 18,
                                         (210, 190, 130), speed=2.8, life=32, size=3)
                     if boss_finished:
@@ -2883,20 +3546,33 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
             if not defeated and hit_from is None and forced_hit is not None:
                 hit_from = forced_hit                    # found in a gap, audited, or caught in the Hush's silence
             if hit_from is not None:
-                if fatal_hit:
+                if (boss_kind == "warden" and not fatal_hit
+                        and "iron_vow" in RUN["shop_items"]):
+                    RUN["shop_items"].remove("iron_vow")
+                    invincible = max(invincible, 105)
+                    hit_from = None
+                    message, message_timer = "THE IRON VOW BREAKS // HIT TURNED ASIDE", 100
+                    sound.play("manifest")
+                    particles.burst(player.centerx, player.centery, 20,
+                                    (191, 171, 116), speed=2.8, life=32, size=3)
+                if hit_from is None:
+                    pass
+                elif fatal_hit:
                     sound.play("hit")
-                    visuals.jumpscare_sequence(screen, clock, frames=20, big=True)
+                    visuals.jumpscare_sequence(screen, clock, frames=20, big=True,
+                                               present_frame=display_frame)
                     return "dead", 0
-                lives -= 1
-                invincible = pre["invincible"]
-                knock_vx = 7 if player.centerx >= hit_from else -7     # away from whatever hit us
-                knock_frames = KNOCKBACK_FRAMES
-                vel_y = -6
-                shake = 12
-                sound.play("hit")
-                particles.burst(player.centerx, player.centery, 14, (230, 70, 70), speed=3.0, life=26, size=3)
-                if lives <= 0:
-                    return "dead", 0
+                else:
+                    lives -= 1
+                    invincible = pre["invincible"]
+                    knock_vx = 7 if player.centerx >= hit_from else -7     # away from whatever hit us
+                    knock_frames = KNOCKBACK_FRAMES
+                    vel_y = -6
+                    shake = 12
+                    sound.play("hit")
+                    particles.burst(player.centerx, player.centery, 14, (230, 70, 70), speed=3.0, life=26, size=3)
+                    if lives <= 0:
+                        return "dead", 0
 
         # ---------- 5. Key, tape, notes, and door ----------
         if charge_rect is not None and not charge_taken and player.colliderect(charge_rect):
@@ -2916,6 +3592,13 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
             message, message_timer = "BATTERY RECOVERED", 90
             sound.play("pickup")
             particles.burst(battery_item.centerx, battery_item.centery, 12, (150, 240, 170), speed=2.2, life=28, size=3)
+        for coin in gold_items[:]:
+            if player.colliderect(coin):
+                gold_items.remove(coin)
+                RUN["gold"] += 1
+                message, message_timer = "HOUSE TOKEN RECOVERED  //  GOLD %d" % RUN["gold"], 75
+                sound.play("pickup")
+                particles.burst(coin.centerx, coin.centery, 9, (238, 195, 93), speed=2.0, life=22, size=2)
         if artifact is not None and player.colliderect(artifact["rect"]):
             artifact_text = artifact.get("text", artifact.get("name", "RELIC RECOVERED"))
             artifact_id = artifact["id"]
@@ -2926,7 +3609,7 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
             message, message_timer = "RELIC RECOVERED  //  %d/3" % count, 110
             sound.play("pickup")
             particles.burst(player.centerx, player.centery, 20, (188, 174, 129), speed=2.8, life=34, size=3)
-            show_tape(screen, clock, artifact_text, chap_no, world)
+            show_tape(screen, clock, artifact_text, chap_no, tape_cutscene_backdrop())
             if count == len(ARTIFACTS):
                 message, message_timer = "THREE PIECES. A DOOR BELOW THE RECORDING OPENS.", 180
                 sound.play("manifest")
@@ -2936,19 +3619,19 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
             if tape_text not in collected:
                 collected.append(tape_text)
             particles.burst(tape_rect.centerx, tape_rect.centery, 14, (230, 80, 80), speed=2.4, life=28, size=3, gravity=0.02)
-            show_tape(screen, clock, tape_text, chap_no, world)
+            show_tape(screen, clock, tape_text, chap_no, tape_cutscene_backdrop())
         if note is not None and not note_taken and player.colliderect(note["rect"]):
             note_taken = True
             if note["text"] not in collected:
                 collected.append(note["text"])
             particles.burst(note["rect"].centerx, note["rect"].centery, 10, (220, 215, 180), speed=2.0, life=26, size=2, gravity=0.02)
-            show_tape(screen, clock, note["text"], chap_no, world)
+            show_tape(screen, clock, note["text"], chap_no, tape_cutscene_backdrop())
         if secret is not None and not secret_note_taken and secret_found and secret_open >= 0.6 \
                 and player.colliderect(secret["note_rect"]):
             secret_note_taken = True
             if secret["text"] not in collected:
                 collected.append(secret["text"])
-            show_tape(screen, clock, secret["text"], chap_no, world)
+            show_tape(screen, clock, secret["text"], chap_no, tape_cutscene_backdrop())
 
         if player.colliderect(door) and escaping == 0:
             if has_key and loop_hall and not loop_solved:
@@ -2978,10 +3661,24 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
             sound.play("beep")
 
         # ---------- 6. Drawing ----------
+        # Keep the player framed with a soft dead zone. Existing 800px rooms retain a
+        # fixed camera; rooms with world_width can scroll without moving the HUD.
+        camera_max = max(0, room_width - WIDTH)
+        camera_target = max(0, min(camera_max, player.centerx - WIDTH * 0.44))
+        camera_x += (camera_target - camera_x) * 0.12
+        if abs(camera_target - camera_x) < 0.35:
+            camera_x = camera_target
         try:
-            bg.draw(world, frame, player.centerx, warning_flicker)
+            world.fill(tuple(chapter.get("sky", (20, 20, 30))))
+            for segment, (background, background_tile) in enumerate(zip(backgrounds, background_tiles)):
+                background.draw(background_tile, frame,
+                                player.centerx - camera_x - segment * WIDTH,
+                                warning_flicker, camera_x=camera_x)
+                world.blit(background_tile, (segment * WIDTH, 0))
             if boss_kind:
-                visuals.draw_boss_domain(world, boss_kind, frame)
+                boss_entity = next((m for m in monsters if m.kind == boss_kind and not m.defeated), None)
+                visuals.draw_boss_domain(world, boss_kind, frame,
+                                         boss_entity.display_name if boss_entity else "")
         except pygame.error:
             world.fill(tuple(chapter.get("sky", (20, 20, 30))))   # picture trouble: at least show a plain colored room
         for px, pw in pits:
@@ -3010,6 +3707,8 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
             draw_note(world, note["rect"], frame)
         if battery_item is not None and not battery_taken:
             draw_battery(world, battery_item, frame)
+        for coin in gold_items:
+            draw_gold(world, coin, frame)
         if artifact is not None:
             draw_artifact(world, artifact, frame)
         if boss_doors:
@@ -3061,6 +3760,8 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
                 visuals.draw_key(world, key_rect, frame)
             if battery_item is not None and not battery_taken:
                 draw_battery(world, battery_item, frame)
+            for coin in gold_items:
+                draw_gold(world, coin, frame)
         if hidden:                                        # inside a footage gap you can barely see anything
             draw_darkness(world, hide_spot.centerx, hide_spot.y + 16, 26, dense=True)
         # The chandelier and room lights snap out in irregular bursts before an attack.
@@ -3072,9 +3773,9 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
         offset = (random.randint(-4, 4), random.randint(-4, 4)) if shake > 0 else (0, 0)
         shake = max(0, shake - 1)
         screen.fill(BLACK)
-        screen.blit(world, offset)
+        screen.blit(world, (int(offset[0] - camera_x), offset[1]))
         if is_boss_room:
-            boss = next((m for m in monsters if m.kind in ("doorstalker", "beamer", "summoner", "guardian", "warden", "secret_boss") and not m.defeated), None)
+            boss = next((m for m in monsters if m.kind in BOSS_KINDS and not m.defeated), None)
             if boss is not None:
                 camera_phase = boss.phase if boss.kind == "warden" else 2 if getattr(boss, "special_mode", False) else 1
                 visuals.draw_surveillance_overlay(screen, frame, boss.kind, camera_phase)
@@ -3092,6 +3793,9 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
         if boss_kind and relics_available:
             draw_text(screen, "R: RELIC  %d" % relics_available, FONTS["mono_small"],
                       (202, 178, 124), WIDTH - 145, 194)
+        if boss_kind and "binding_bell" in RUN["shop_items"]:
+            draw_text(screen, "Q: BINDING BELL", FONTS["mono_small"],
+                      (220, 196, 130), WIDTH - 180, 214)
         if frame < 20:
             visuals.fade(screen, 255 - frame * 13)                   # fade in from black
         if escaping > 12:
@@ -3100,6 +3804,7 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
             visuals.draw_jumpscare(screen, frame, big=False)
             scare_flash -= 1
         present(screen, chap_no + 1)
+        room_has_rendered = True
         clock.tick(FPS)
         if escaping > 34:
             return "escaped", lives
@@ -3109,16 +3814,29 @@ def play_room(screen, clock, room, index, lives, collected, collected_artifacts=
 # 8. RUN_GAME AND MAIN  -  the flow between rooms
 # ==================================================================
 def run_game(screen, clock, slot, start_index, lives, collected, collected_artifacts=None,
-             secret_boss_defeated=False):
+             secret_boss_defeated=False, guide_boss_defeated=False):
     """Plays rooms one after another, starting at start_index (so saves can resume)."""
     analog.reset_timecode()
     collected_artifacts = list(collected_artifacts or [])
     index = start_index
     result = "escaped"
+    checkpoint_gold = RUN["gold"]
+    checkpoint_items = list(RUN["shop_items"])
+    checkpoint_shop_seen = RUN["final_shop_seen"]
     while True:
         while index < len(ROOMS):
             room = ROOMS[index]
             chap_no = chapter_number(room)
+
+            if index == len(ROOMS) - 1 and not RUN["final_shop_seen"]:
+                lives = show_final_shop(screen, clock, slot, index, lives, collected,
+                                        collected_artifacts, secret_boss_defeated)
+                RUN["final_shop_seen"] = True
+                write_save(slot, index, lives, collected, collected_artifacts,
+                           secret_boss_defeated, guide_boss_defeated)
+                checkpoint_gold = RUN["gold"]
+                checkpoint_items = list(RUN["shop_items"])
+                checkpoint_shop_seen = True
 
             if is_first_in_chapter(index) and settings["chapter_intros"]:
                 show_chapter_intro(screen, clock, chap_no)
@@ -3130,6 +3848,9 @@ def run_game(screen, clock, slot, start_index, lives, collected, collected_artif
             if result == "menu":
                 return
             if result == "dead":
+                RUN["gold"] = checkpoint_gold
+                RUN["shop_items"] = list(checkpoint_items)
+                RUN["final_shop_seen"] = checkpoint_shop_seen
                 if show_game_over(screen, clock, chap_no) == 0:
                     lives = max_lives()      # try this room again with full lives
                     continue
@@ -3156,11 +3877,17 @@ def run_game(screen, clock, slot, start_index, lives, collected, collected_artif
                     new_titles.append("BELOW THE RECORD")
             if is_last_in_chapter(just_finished):
                 lives = max_lives()          # a new tape starts with full lives
-            write_save(slot, index, lives, collected, collected_artifacts, secret_boss_defeated)
+            write_save(slot, index, lives, collected, collected_artifacts,
+                       secret_boss_defeated, guide_boss_defeated)
+            checkpoint_gold = RUN["gold"]
+            checkpoint_items = list(RUN["shop_items"])
+            checkpoint_shop_seen = RUN["final_shop_seen"]
             for title in new_titles:
                 show_title_recovered(screen, clock, title)
             if is_last_in_chapter(just_finished):
                 show_chapter_complete(screen, clock, chap_no)
+            if just_finished == 52:
+                show_elevator_descent(screen, clock)
 
         # The three pieces of evidence open an optional room beneath the final tape.
         if (len(collected_artifacts) == len(ARTIFACTS) and SECRET_BOSS_ROOM is not None
@@ -3181,30 +3908,53 @@ def run_game(screen, clock, slot, start_index, lives, collected, collected_artif
                     return
             if secret_result == "escaped":
                 secret_boss_defeated = True
-                write_save(slot, len(ROOMS), lives, collected, collected_artifacts, True)
+                write_save(slot, len(ROOMS), lives, collected, collected_artifacts,
+                           True, guide_boss_defeated)
 
-        # The Warden is done. The recording "ends", and then the real ending begins.
+        # The Guide can only be reached after the Witness and the three unlisted voice records.
+        guide_quest_ready = guide_restoration_complete(collected)
+        if (secret_boss_defeated and guide_quest_ready and GUIDE_BOSS_ROOM is not None
+                and not guide_boss_defeated):
+            draw_menu_frame(screen, "VOICE RESTORED", ["FOLLOW THE RECORDING"], 0,
+                            "The three hidden notes match the Guide's original tape. The archive has opened.",
+                            None, 0)
+            present(screen, len(CHAPTER_ORDER))
+            guide_result, lives = play_room(screen, clock, GUIDE_BOSS_ROOM, len(ROOMS) - 1,
+                                            lives, collected, collected_artifacts)
+            if guide_result == "menu":
+                return
+            while guide_result == "dead":
+                if show_game_over(screen, clock, len(CHAPTER_ORDER) - 1) == 0:
+                    lives = max_lives()
+                    guide_result, lives = play_room(screen, clock, GUIDE_BOSS_ROOM, len(ROOMS) - 1,
+                                                    lives, collected, collected_artifacts)
+                else:
+                    return
+            if guide_result == "escaped":
+                guide_boss_defeated = True
+                write_save(slot, len(ROOMS), lives, collected, collected_artifacts,
+                           secret_boss_defeated, True)
+                if unlock_title("THE GUIDE REMEMBERED"):
+                    show_title_recovered(screen, clock, "THE GUIDE REMEMBERED")
+
+        # The full route ends after Room 100. The old Subject 0 choice is no longer part of the story.
         if result == "escaped" and unlock_title("NO EXIT"):
             show_title_recovered(screen, clock, "NO EXIT")
         show_ending(screen, clock, collected)
-        choice = show_ending_choice(screen, clock)
-        settings["ending"] = choice
-        if choice == "stay":
-            settings["subject_count"] += 1       # staying means the loop goes on, as a new Subject
-            settings["loops"] += 1
-            save_settings()
-            index, lives, collected = 0, max_lives(), []
-            collected_artifacts, secret_boss_defeated = [], False
-            write_save(slot, 0, lives, collected, collected_artifacts, secret_boss_defeated)
-            analog.reset_timecode()
-            continue
         save_settings()
-        show_let_go(screen, clock)
         show_credits(screen, clock)
         return
 
 
+def guide_restoration_complete(collected):
+    """The voice can be restored only with the three unlisted notes and its original tape."""
+    records = tuple(collected or ())
+    return (all(any(note in record for record in records) for note in GUIDE_RESTORATION_FILES)
+            and any("TAPE 09 [--:--]" in record for record in records))
+
+
 def start_new_run(screen, clock, slot):
+    RUN.update({"gold": 0, "shop_items": [], "final_shop_seen": False})
     write_save(slot, 0, max_lives(), [], [], False)
     run_game(screen, clock, slot, 0, max_lives(), [], [])
 
@@ -3218,6 +3968,21 @@ def play_menu(screen, clock):
 
     if save is None:
         start_new_run(screen, clock, slot)
+    elif (save["room_index"] >= len(ROOMS)
+          and ((len(save["collected_artifacts"]) == len(ARTIFACTS) and not save["secret_boss_defeated"])
+               or (save["secret_boss_defeated"] and guide_restoration_complete(save["collected_scrolls"])
+                   and not save["guide_boss_defeated"]))):
+        choice = run_menu(screen, clock, "UNFINISHED SECRET RECORD", ["Continue Secret Route", "Restart Run", "Back"],
+                          "This completed route still has an optional encounter waiting.")
+        if choice == 0:
+            RUN["gold"] = save["gold"]
+            RUN["shop_items"] = list(save["shop_items"])
+            RUN["final_shop_seen"] = save["final_shop_seen"]
+            run_game(screen, clock, slot, save["room_index"], min(save["lives"], max_lives()),
+                     save["collected_scrolls"], save["collected_artifacts"],
+                     save["secret_boss_defeated"], save["guide_boss_defeated"])
+        elif choice == 1:
+            start_new_run(screen, clock, slot)
     elif save["room_index"] >= len(ROOMS):
         choice = run_menu(screen, clock, "RUN COMPLETE", ["Restart Run", "Back to Main Menu"],
                           "This slot already reached the end of the tape.")
@@ -3228,8 +3993,12 @@ def play_menu(screen, clock):
                           ["Continue (Room %d)" % (save["room_index"] + 1), "Restart Run", "Back"],
                           "%d file(s) recovered so far." % len(save["collected_scrolls"]))
         if choice == 0:
+            RUN["gold"] = save["gold"]
+            RUN["shop_items"] = list(save["shop_items"])
+            RUN["final_shop_seen"] = save["final_shop_seen"]
             run_game(screen, clock, slot, save["room_index"], min(save["lives"], max_lives()),
-                     save["collected_scrolls"], save["collected_artifacts"], save["secret_boss_defeated"])
+                     save["collected_scrolls"], save["collected_artifacts"], save["secret_boss_defeated"],
+                     save["guide_boss_defeated"])
         elif choice == 1:
             start_new_run(screen, clock, slot)
 
@@ -3237,7 +4006,11 @@ def play_menu(screen, clock):
 def setup():
     """Starts pygame, shows the loading bar, and loads everything."""
     pygame.init()
-    screen = pygame.display.set_mode((WIDTH, HEIGHT), pygame.SCALED | pygame.RESIZABLE)
+    pygame.display.set_mode((WIDTH, HEIGHT), pygame.RESIZABLE)
+    # All game drawing stays on this fixed logical canvas. `present` scales it
+    # into the actual display, so recreating a fullscreen window never leaves
+    # menus or gameplay drawing to an obsolete display surface.
+    screen = pygame.Surface((WIDTH, HEIGHT))
     icon_path = os.path.join(RESOURCE_DIR, "assets", "hallowed_grounds_icon.png")
     try:
         pygame.display.set_icon(pygame.image.load(icon_path))
@@ -3263,9 +4036,8 @@ def main():
         sound.play_music(0)
         analog.set_level(0)
         analog.set_boss(0)
-        subtitle = {"let_go": "NO FURTHER FOOTAGE", "stay": "A RECOVERED TAPE. AGAIN."}.get(settings["ending"], "A RECOVERED TAPE")
         choice = run_menu(screen, clock, "HALLOWED GROUNDS",
-                          ["Play", "Recovered Titles", "Controls", "Settings", "Quit"], subtitle)
+                          ["Play", "Recovered Titles", "Controls", "Settings", "Quit"], "A RECOVERED TAPE")
         if choice == 0:
             play_menu(screen, clock)
         elif choice == 1:
@@ -3284,7 +4056,6 @@ def smoke_check():
     draw_menu_frame(screen, "HALLOWED GROUNDS", ["Play", "Quit"], 0,
                     "A RECOVERED TAPE", None, 1)
     present(screen, 1)
-    pygame.display.flip()
     pygame.quit()
     print("Game startup and menu render: OK")
 
